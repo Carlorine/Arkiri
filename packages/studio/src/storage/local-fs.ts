@@ -1,82 +1,548 @@
-import type {
-	CreateItemInput,
-	DeleteItemOptions,
-	MediaAdapter,
-	MediaProcessingOptions,
-	MediaUploadInput,
-	MediaUploadResult,
-	ResolvedStudioOptions,
-	StorageAdapter,
-	StudioItemDetail,
-	StudioItemSummary,
-	UpdateItemInput,
+import fs from "node:fs/promises";
+import path from "node:path";
+import {
+	type CreateItemInput,
+	type DeleteItemOptions,
+	type LocalFsStorageOptions,
+	type MediaSaveContext,
+	type StorageAdapter,
+	type StudioCollectionConfig,
+	StudioError,
+	type StudioItemDetail,
+	type StudioItemSummary,
+	type UpdateItemInput,
 } from "../types.ts";
+import {
+	applyCollectionDefaults,
+	formatDateToYmd,
+	parseMarkdownDocument,
+	serializeMarkdownDocument,
+	validateFrontmatter,
+} from "./frontmatter.ts";
+
+const STRICT_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const MEDIA_EXTENSIONS = new Set([
+	".webp",
+	".png",
+	".jpg",
+	".jpeg",
+	".gif",
+	".svg",
+	".avif",
+	".tif",
+	".tiff",
+]);
+
+interface ResolvedItemLocation {
+	slug: string;
+	absPath: string;
+	itemDir: string;
+	isBundle: boolean;
+}
+
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+	return typeof error === "object" && error !== null && "code" in error;
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+	try {
+		await fs.access(targetPath);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function isFile(targetPath: string): Promise<boolean> {
+	try {
+		const stat = await fs.stat(targetPath);
+		return stat.isFile();
+	} catch {
+		return false;
+	}
+}
+
+function assertStrictSlug(slug: unknown): string {
+	if (typeof slug !== "string" || !STRICT_SLUG_REGEX.test(slug)) {
+		throw new StudioError(
+			400,
+			"INVALID_SLUG",
+			`Invalid slug "${String(slug)}". Slugs must match ^[a-z0-9]+(?:-[a-z0-9]+)*$.`,
+		);
+	}
+	return slug;
+}
+
+function assertSafeItemId(id: unknown): string {
+	if (typeof id !== "string") {
+		throw new StudioError(400, "INVALID_SLUG", "Item id must be a string.");
+	}
+	const trimmed = id.trim();
+	if (
+		trimmed.length === 0 ||
+		trimmed !== id ||
+		trimmed.includes("\0") ||
+		trimmed.includes("\\") ||
+		trimmed.includes("/") ||
+		trimmed === "." ||
+		trimmed === ".." ||
+		trimmed.includes("..")
+	) {
+		throw new StudioError(
+			400,
+			"INVALID_SLUG",
+			`Invalid item id "${id}". Path separators and traversal segments are not allowed.`,
+		);
+	}
+	return trimmed;
+}
+
+function assertWithinDir(parentDir: string, candidatePath: string): string {
+	const resolvedParent = path.resolve(parentDir);
+	const resolvedTarget = path.resolve(candidatePath);
+	if (!resolvedTarget.startsWith(`${resolvedParent}${path.sep}`)) {
+		throw new StudioError(
+			400,
+			"INVALID_SLUG",
+			"Resolved path escapes allowed directory.",
+		);
+	}
+	return resolvedTarget;
+}
+
+async function writeFileAtomic(
+	targetPath: string,
+	content: string,
+): Promise<void> {
+	const dir = path.dirname(targetPath);
+	await fs.mkdir(dir, { recursive: true });
+	const tmpName = `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+	const tmpPath = path.join(dir, tmpName);
+	try {
+		await fs.writeFile(tmpPath, content, "utf8");
+		await fs.rename(tmpPath, targetPath);
+	} catch (error) {
+		await fs.unlink(tmpPath).catch(() => {});
+		throw error;
+	}
+}
+
+function toPosixRelativePath(rootDir: string, absPath: string): string {
+	return path.relative(rootDir, absPath).split(path.sep).join("/");
+}
+
+function buildItemSummary(
+	config: StudioCollectionConfig,
+	contentRoot: string,
+	location: ResolvedItemLocation,
+	frontmatter: Record<string, unknown>,
+): StudioItemSummary {
+	const title =
+		typeof frontmatter.title === "string" && frontmatter.title.length > 0
+			? frontmatter.title
+			: location.slug;
+	const published = formatDateToYmd(frontmatter.published) ?? "";
+	const updated = formatDateToYmd(frontmatter.updated);
+	const draft =
+		typeof frontmatter.draft === "boolean" ? frontmatter.draft : false;
+
+	const summary: StudioItemSummary = {
+		id: location.slug,
+		slug: location.slug,
+		collection: config.name,
+		title,
+		published,
+		draft,
+		isBundle: location.isBundle,
+		filePath: toPosixRelativePath(contentRoot, location.absPath),
+		previewUrl: config.previewUrl(location.slug),
+	};
+
+	if (updated !== undefined) {
+		summary.updated = updated;
+	}
+	if (typeof frontmatter.category === "string") {
+		summary.category = frontmatter.category;
+	}
+	if (Array.isArray(frontmatter.tags)) {
+		summary.tags = frontmatter.tags.filter(
+			(tag): tag is string => typeof tag === "string",
+		);
+	}
+	if (typeof frontmatter.status === "string") {
+		summary.status = frontmatter.status;
+	}
+	if (typeof frontmatter.featured === "boolean") {
+		summary.featured = frontmatter.featured;
+	}
+	if (typeof frontmatter.group === "string") {
+		summary.group = frontmatter.group;
+	}
+
+	return summary;
+}
 
 export class LocalFsStorageAdapter implements StorageAdapter {
-	readonly options: ResolvedStudioOptions;
+	private readonly contentRoot: string;
+	private readonly publicDir: string;
+	private readonly collections: Map<string, StudioCollectionConfig>;
 
-	constructor(options: ResolvedStudioOptions) {
-		this.options = options;
+	constructor(options: LocalFsStorageOptions) {
+		this.contentRoot = path.resolve(options.contentRoot);
+		this.publicDir = path.resolve(options.publicDir);
+		this.collections = new Map(
+			options.collections.map((collection) => [collection.name, collection]),
+		);
+	}
+
+	private getCollectionConfig(collectionName: string): StudioCollectionConfig {
+		const config = this.collections.get(collectionName);
+		if (!config) {
+			throw new StudioError(
+				404,
+				"NOT_FOUND",
+				`Unknown collection "${collectionName}".`,
+			);
+		}
+		return config;
+	}
+
+	private getCollectionDir(config: StudioCollectionConfig): string {
+		return path.resolve(this.contentRoot, config.dir);
+	}
+
+	private async resolveExistingItem(
+		config: StudioCollectionConfig,
+		id: string,
+	): Promise<ResolvedItemLocation> {
+		const safeId = assertSafeItemId(id);
+		const collectionDir = this.getCollectionDir(config);
+
+		const bundleDir = assertWithinDir(
+			collectionDir,
+			path.join(collectionDir, safeId),
+		);
+		const bundleFile = assertWithinDir(
+			collectionDir,
+			path.join(bundleDir, "index.md"),
+		);
+		if (await isFile(bundleFile)) {
+			return {
+				slug: safeId,
+				absPath: bundleFile,
+				itemDir: bundleDir,
+				isBundle: true,
+			};
+		}
+
+		const singleFile = assertWithinDir(
+			collectionDir,
+			path.join(collectionDir, `${safeId}.md`),
+		);
+		if (await isFile(singleFile)) {
+			return {
+				slug: safeId,
+				absPath: singleFile,
+				itemDir: collectionDir,
+				isBundle: false,
+			};
+		}
+
+		throw new StudioError(
+			404,
+			"NOT_FOUND",
+			`Item "${safeId}" not found in collection "${config.name}".`,
+		);
+	}
+
+	private async listMediaInDir(
+		dirPath: string,
+		urlPrefix: string,
+	): Promise<string[]> {
+		let entries: import("node:fs").Dirent[];
+		try {
+			entries = await fs.readdir(dirPath, { withFileTypes: true });
+		} catch (error) {
+			if (isErrnoException(error) && error.code === "ENOENT") {
+				return [];
+			}
+			throw error;
+		}
+
+		const files: string[] = [];
+		for (const entry of entries) {
+			if (!entry.isFile() || entry.name.startsWith(".")) {
+				continue;
+			}
+			const ext = path.extname(entry.name).toLowerCase();
+			if (MEDIA_EXTENSIONS.has(ext)) {
+				files.push(`${urlPrefix}${entry.name}`);
+			}
+		}
+		files.sort((a, b) => a.localeCompare(b));
+		return files;
+	}
+
+	private async listItemMedia(
+		config: StudioCollectionConfig,
+		location: ResolvedItemLocation,
+	): Promise<string[]> {
+		const media: string[] = [];
+		if (location.isBundle) {
+			const bundleMedia = await this.listMediaInDir(location.itemDir, "./");
+			media.push(...bundleMedia);
+		}
+		const publicMediaDir = path.resolve(
+			this.publicDir,
+			"media",
+			config.name,
+			location.slug,
+		);
+		const publicMediaRoot = path.resolve(this.publicDir, "media");
+		if (publicMediaDir.startsWith(`${publicMediaRoot}${path.sep}`)) {
+			const publicMedia = await this.listMediaInDir(
+				publicMediaDir,
+				`/media/${config.name}/${location.slug}/`,
+			);
+			media.push(...publicMedia);
+		}
+		return media;
 	}
 
 	async listItems(collection: string): Promise<StudioItemSummary[]> {
-		throw new Error(
-			`LocalFsStorageAdapter.listItems("${collection}") is scheduled for Milestone 2.`,
+		const config = this.getCollectionConfig(collection);
+		const collectionDir = this.getCollectionDir(config);
+
+		let entries: import("node:fs").Dirent[];
+		try {
+			entries = await fs.readdir(collectionDir, { withFileTypes: true });
+		} catch (error) {
+			if (isErrnoException(error) && error.code === "ENOENT") {
+				return [];
+			}
+			throw error;
+		}
+
+		const locations: ResolvedItemLocation[] = [];
+		const seenSlugs = new Set<string>();
+
+		for (const entry of entries) {
+			if (entry.name.startsWith(".")) {
+				continue;
+			}
+			if (entry.isDirectory()) {
+				const bundleDir = assertWithinDir(
+					collectionDir,
+					path.join(collectionDir, entry.name),
+				);
+				const bundleFile = assertWithinDir(
+					collectionDir,
+					path.join(bundleDir, "index.md"),
+				);
+				if (await isFile(bundleFile)) {
+					seenSlugs.add(entry.name);
+					locations.push({
+						slug: entry.name,
+						absPath: bundleFile,
+						itemDir: bundleDir,
+						isBundle: true,
+					});
+				}
+			}
+		}
+
+		for (const entry of entries) {
+			if (entry.name.startsWith(".") || !entry.isFile()) {
+				continue;
+			}
+			if (!entry.name.endsWith(".md")) {
+				continue;
+			}
+			const slug = entry.name.slice(0, -3);
+			if (!slug || seenSlugs.has(slug)) {
+				continue;
+			}
+			const singleFile = assertWithinDir(
+				collectionDir,
+				path.join(collectionDir, entry.name),
+			);
+			seenSlugs.add(slug);
+			locations.push({
+				slug,
+				absPath: singleFile,
+				itemDir: collectionDir,
+				isBundle: false,
+			});
+		}
+
+		const items = await Promise.all(
+			locations.map(async (location) => {
+				const raw = await fs.readFile(location.absPath, "utf8");
+				const { frontmatter } = parseMarkdownDocument(raw);
+				return buildItemSummary(
+					config,
+					this.contentRoot,
+					location,
+					frontmatter,
+				);
+			}),
 		);
+
+		items.sort((a, b) => {
+			if (a.published !== b.published) {
+				return b.published.localeCompare(a.published);
+			}
+			return a.slug.localeCompare(b.slug);
+		});
+
+		return items;
 	}
 
-	async getItem(
-		collection: string,
-		id: string,
-	): Promise<StudioItemDetail | null> {
-		throw new Error(
-			`LocalFsStorageAdapter.getItem("${collection}", "${id}") is scheduled for Milestone 2.`,
+	async getItem(collection: string, id: string): Promise<StudioItemDetail> {
+		const config = this.getCollectionConfig(collection);
+		const location = await this.resolveExistingItem(config, id);
+		const raw = await fs.readFile(location.absPath, "utf8");
+		const { frontmatter, body } = parseMarkdownDocument(raw);
+		const summary = buildItemSummary(
+			config,
+			this.contentRoot,
+			location,
+			frontmatter,
 		);
+		const media = await this.listItemMedia(config, location);
+
+		return {
+			...summary,
+			frontmatter,
+			body,
+			media,
+		};
 	}
 
 	async createItem(
 		collection: string,
 		input: CreateItemInput,
 	): Promise<StudioItemDetail> {
-		throw new Error(
-			`LocalFsStorageAdapter.createItem("${collection}", "${input.slug}") is scheduled for Milestone 2.`,
+		const config = this.getCollectionConfig(collection);
+		const slug = assertStrictSlug(input.slug);
+		const collectionDir = this.getCollectionDir(config);
+
+		const bundleDir = assertWithinDir(
+			collectionDir,
+			path.join(collectionDir, slug),
 		);
+		const bundleFile = assertWithinDir(
+			collectionDir,
+			path.join(bundleDir, "index.md"),
+		);
+		const singleFile = assertWithinDir(
+			collectionDir,
+			path.join(collectionDir, `${slug}.md`),
+		);
+
+		if ((await pathExists(singleFile)) || (await pathExists(bundleDir))) {
+			throw new StudioError(
+				409,
+				"CONFLICT",
+				`Item "${slug}" already exists in collection "${config.name}".`,
+			);
+		}
+
+		const createStyle = input.createStyle ?? config.defaultCreateStyle;
+		if (createStyle !== "bundle" && createStyle !== "file") {
+			throw new StudioError(
+				400,
+				"INVALID_INPUT",
+				`Invalid createStyle "${String(createStyle)}". Must be "bundle" or "file".`,
+			);
+		}
+
+		const body = input.body ?? "";
+		if (typeof body !== "string") {
+			throw new StudioError(
+				400,
+				"INVALID_INPUT",
+				"Item body must be a string.",
+			);
+		}
+
+		const merged = applyCollectionDefaults(config, {
+			title: input.title,
+			frontmatter: input.frontmatter,
+		});
+		const validated = validateFrontmatter(config, merged);
+		const serialized = serializeMarkdownDocument(config, validated, body);
+
+		const targetPath = createStyle === "bundle" ? bundleFile : singleFile;
+		await writeFileAtomic(targetPath, serialized);
+
+		return this.getItem(collection, slug);
 	}
 
 	async updateItem(
 		collection: string,
 		id: string,
-		_input: UpdateItemInput,
+		input: UpdateItemInput,
 	): Promise<StudioItemDetail> {
-		throw new Error(
-			`LocalFsStorageAdapter.updateItem("${collection}", "${id}") is scheduled for Milestone 2.`,
-		);
+		const config = this.getCollectionConfig(collection);
+		const location = await this.resolveExistingItem(config, id);
+
+		if (typeof input.body !== "string") {
+			throw new StudioError(
+				400,
+				"INVALID_INPUT",
+				"Item body must be a string.",
+			);
+		}
+
+		const validated = validateFrontmatter(config, input.frontmatter);
+		const serialized = serializeMarkdownDocument(config, validated, input.body);
+
+		await writeFileAtomic(location.absPath, serialized);
+
+		return this.getItem(collection, location.slug);
 	}
 
 	async deleteItem(
 		collection: string,
 		id: string,
-		_options?: DeleteItemOptions,
+		options?: DeleteItemOptions,
 	): Promise<void> {
-		throw new Error(
-			`LocalFsStorageAdapter.deleteItem("${collection}", "${id}") is scheduled for Milestone 2.`,
-		);
+		const config = this.getCollectionConfig(collection);
+		const location = await this.resolveExistingItem(config, id);
+		const collectionDir = this.getCollectionDir(config);
+
+		if (location.isBundle) {
+			const safeBundleDir = assertWithinDir(collectionDir, location.itemDir);
+			await fs.rm(safeBundleDir, { recursive: true, force: false });
+		} else {
+			const safeFilePath = assertWithinDir(collectionDir, location.absPath);
+			await fs.unlink(safeFilePath);
+		}
+
+		if (options?.deleteMedia) {
+			const mediaRoot = path.resolve(this.publicDir, "media");
+			const itemMediaDir = assertWithinDir(
+				mediaRoot,
+				path.join(mediaRoot, config.name, location.slug),
+			);
+			await fs.rm(itemMediaDir, { recursive: true, force: true });
+		}
 	}
-}
 
-export class LocalFsMediaAdapter implements MediaAdapter {
-	readonly options: ResolvedStudioOptions;
-
-	constructor(options: ResolvedStudioOptions) {
-		this.options = options;
-	}
-
-	async upload(
-		input: MediaUploadInput,
-		_options?: MediaProcessingOptions,
-	): Promise<MediaUploadResult> {
-		throw new Error(
-			`LocalFsMediaAdapter.upload("${input.filename}") is scheduled for Milestone 2.`,
-		);
+	async resolveMediaContext(
+		collection: string,
+		id: string,
+	): Promise<MediaSaveContext> {
+		const config = this.getCollectionConfig(collection);
+		const location = await this.resolveExistingItem(config, id);
+		return {
+			collection: config.name,
+			slug: location.slug,
+			isBundle: location.isBundle,
+			itemDir: location.itemDir,
+			publicDir: this.publicDir,
+		};
 	}
 }

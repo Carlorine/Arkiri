@@ -10,6 +10,27 @@ export type FieldType =
 
 export type CreateStyle = "bundle" | "file";
 
+export type StudioErrorCode =
+	| "INVALID_INPUT"
+	| "INVALID_SLUG"
+	| "NOT_FOUND"
+	| "CONFLICT"
+	| "PAYLOAD_TOO_LARGE"
+	| "UNSUPPORTED_MEDIA_TYPE"
+	| "INTERNAL_ERROR";
+
+export class StudioError extends Error {
+	readonly status: number;
+	readonly code: StudioErrorCode;
+
+	constructor(status: number, code: StudioErrorCode, message: string) {
+		super(message);
+		this.name = "StudioError";
+		this.status = status;
+		this.code = code;
+	}
+}
+
 export interface StudioFieldDef {
 	name: string;
 	label: string;
@@ -37,48 +58,105 @@ export type FrontmatterValue =
 	| null
 	| readonly string[];
 
-export type FrontmatterData = Record<string, FrontmatterValue | undefined>;
+export type FrontmatterData = Record<string, unknown>;
 
 export interface StudioItemSummary {
 	id: string;
 	slug: string;
 	collection: string;
-	filePath: string;
-	isBundle: boolean;
 	title: string;
-	published?: string;
+	published: string;
 	updated?: string;
 	draft: boolean;
 	category?: string;
-	tags?: readonly string[];
-	frontmatter: FrontmatterData;
+	tags?: string[];
+	status?: string;
+	featured?: boolean;
+	group?: string;
+	isBundle: boolean;
+	filePath: string;
 	previewUrl: string;
 }
 
 export interface StudioItemDetail extends StudioItemSummary {
+	frontmatter: Record<string, unknown>;
 	body: string;
-	media?: readonly string[];
+	media: string[];
 }
 
 export interface CreateItemInput {
 	slug: string;
-	frontmatter: FrontmatterData;
+	title?: string;
+	frontmatter?: Record<string, unknown>;
 	body?: string;
-	style?: CreateStyle;
+	createStyle?: CreateStyle;
 }
 
 export interface UpdateItemInput {
-	frontmatter: FrontmatterData;
+	frontmatter: Record<string, unknown>;
 	body: string;
 }
 
 export interface DeleteItemOptions {
-	removeAssets?: boolean;
+	deleteMedia?: boolean;
+}
+
+export interface LocalFsStorageOptions {
+	contentRoot: string;
+	publicDir: string;
+	collections: readonly StudioCollectionConfig[];
+}
+
+export interface MediaProcessingOptions {
+	maxWidth?: number;
+	webpQuality?: number;
+}
+
+export interface MediaUploadRequest {
+	collection: string;
+	id: string;
+	filename: string;
+	mimeType: string;
+	buffer: Buffer;
+}
+
+export interface ProcessedMediaFile {
+	buffer: Buffer;
+	filename: string;
+	ext: string;
+	mimeType: string;
+	size: number;
+	width?: number;
+	height?: number;
+}
+
+export interface MediaSaveContext {
+	collection: string;
+	slug: string;
+	isBundle: boolean;
+	itemDir: string;
+	publicDir: string;
+}
+
+export interface MediaUploadResult {
+	url: string;
+	filename: string;
+	mimeType: string;
+	size: number;
+	width?: number;
+	height?: number;
+}
+
+export interface MediaAdapter {
+	upload(
+		file: ProcessedMediaFile,
+		ctx: MediaSaveContext,
+	): Promise<MediaUploadResult>;
 }
 
 export interface StorageAdapter {
 	listItems(collection: string): Promise<StudioItemSummary[]>;
-	getItem(collection: string, id: string): Promise<StudioItemDetail | null>;
+	getItem(collection: string, id: string): Promise<StudioItemDetail>;
 	createItem(
 		collection: string,
 		input: CreateItemInput,
@@ -93,36 +171,10 @@ export interface StorageAdapter {
 		id: string,
 		options?: DeleteItemOptions,
 	): Promise<void>;
-}
-
-export interface MediaProcessingOptions {
-	maxWidth?: number;
-	webpQuality?: number;
-}
-
-export interface MediaUploadInput {
-	data: Uint8Array;
-	filename: string;
-	mimeType: string;
-	collection: string;
-	slug: string;
-	isBundle: boolean;
-}
-
-export interface MediaUploadResult {
-	url: string;
-	filename: string;
-	mimeType: string;
-	size: number;
-	width?: number;
-	height?: number;
-}
-
-export interface MediaAdapter {
-	upload(
-		input: MediaUploadInput,
-		options?: MediaProcessingOptions,
-	): Promise<MediaUploadResult>;
+	resolveMediaContext(
+		collection: string,
+		id: string,
+	): Promise<MediaSaveContext>;
 }
 
 export interface StudioMediaOptions extends MediaProcessingOptions {
