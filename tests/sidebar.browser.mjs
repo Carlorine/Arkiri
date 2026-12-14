@@ -45,6 +45,8 @@ try {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     active = await current();
     check(active.length === 1 && active[0] === "#footnote-label", `bottom of article tracks the final section (${active})`);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.waitForFunction(() => scrollY === 0 && !document.querySelector(".nav-shell")?.inert);
     await page.click('a[aria-label="Arkiri"]');
     await page.waitForURL("http://127.0.0.1:4321/");
     await settled();

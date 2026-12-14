@@ -11,8 +11,9 @@
     "astro": "astro",
     "type-check": "tsc --noEmit --isolatedDeclarations",
     "new-post": "node scripts/new-post.js",
-    "format": "biome format --write ./src ./packages/studio/src",
-    "lint": "biome check --write ./src ./packages/studio/src",
+    "test:studio": "node tests/studio.browser.mjs",
+    "format": "biome format --write ./src ./packages/studio/src ./tests/studio.browser.mjs",
+    "lint": "biome check --write ./src ./packages/studio/src ./tests/studio.browser.mjs",
     "preinstall": "npx only-allow pnpm"
   },
   "dependencies": {
