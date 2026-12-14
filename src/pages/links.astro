@@ -1,19 +1,206 @@
 ---
+import path from "node:path";
+import UiText from "@components/common/UiText.astro";
+import ImageWrapper from "@components/misc/ImageWrapper.astro";
 import MainGridLayout from "@layouts/MainGridLayout.astro";
+import { getGroupedLinks } from "@utils/content-utils";
+import { getDir } from "@utils/url-utils";
+
+const linkGroups = await getGroupedLinks();
+const totalLinks = linkGroups.reduce(
+	(sum, group) => sum + group.items.length,
+	0,
+);
+
+function formatHost(rawUrl: string): string {
+	try {
+		const parsed = new URL(rawUrl);
+		const pathname =
+			parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/$/, "");
+		return `${parsed.host}${pathname}`;
+	} catch {
+		return rawUrl;
+	}
+}
+
+function getInitial(title: string): string {
+	const trimmed = title.trim();
+	return trimmed ? trimmed.charAt(0).toUpperCase() : "#";
+}
 ---
 
 <MainGridLayout title="Links" showProfile={false} showWidgets={false}>
-    <section aria-labelledby="links-heading" data-pagefind-ignore>
+    <section class="links-page" aria-labelledby="links-heading">
         <header class="ef-sheet-head">
-            <h1 id="links-heading" class="ef-read">Links</h1>
+            <h1 id="links-heading" class="ef-read">
+                <UiText en="Links" zh="友链" />
+            </h1>
+            <p class="ef-field">
+                {totalLinks} <UiText en={totalLinks === 1 ? "link" : "links"} zh="个链接" />
+            </p>
         </header>
-        <p class="section-empty">
-            <span data-l="en">Links will appear here as they are added.</span>
-            <span data-l="zh">添加的链接会显示在这里。</span>
-        </p>
+
+        {linkGroups.length === 0 ? (
+            <p class="ef-empty" data-pagefind-ignore>
+                <UiText
+                    en="Links will appear here as they are added."
+                    zh="添加的链接会显示在这里。"
+                />
+            </p>
+        ) : (
+            <div class="links-groups">
+                {linkGroups.map(({ group, items }) => (
+                    <section class="link-group" aria-label={group}>
+                        <h2 class="ef-group-head">
+                            <span>{group}</span>
+                            <span class="ef-field">{String(items.length).padStart(2, "0")}</span>
+                        </h2>
+
+                        <ul class="links-grid">
+                            {items.map((entry, index) => (
+                                <li class="ef-in-come" style={`--i: ${Math.min(index, 6)}`}>
+                                    <a
+                                        class="ef-panel link-card"
+                                        href={entry.data.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                    >
+                                        <div class="link-avatar" aria-hidden="true">
+                                            {entry.data.avatar ? (
+                                                <ImageWrapper
+                                                    src={entry.data.avatar}
+                                                    basePath={path.join("content/links/", getDir(entry.id))}
+                                                    class="link-avatar-img"
+                                                    alt=""
+                                                />
+                                            ) : (
+                                                <span class="link-monogram">{getInitial(entry.data.title)}</span>
+                                            )}
+                                        </div>
+
+                                        <div class="link-info">
+                                            <div class="link-title-row">
+                                                <span class="link-title ef-read">{entry.data.title}</span>
+                                                {entry.data.draft && (
+                                                    <span class="ef-state is-draft">
+                                                        <UiText en="Draft" zh="草稿" />
+                                                    </span>
+                                                )}
+                                                <span class="link-arrow ef-field" aria-hidden="true">↗</span>
+                                            </div>
+                                            <p class="link-host ef-field">{formatHost(entry.data.url)}</p>
+                                            {entry.data.description && (
+                                                <p class="link-desc ef-read">{entry.data.description}</p>
+                                            )}
+                                        </div>
+                                    </a>
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                ))}
+            </div>
+        )}
     </section>
 </MainGridLayout>
 
 <style>
-    .section-empty { margin-top: 1.5rem; color: var(--ef-ink-2); }
+    .links-groups {
+        display: grid;
+        gap: 0.5rem;
+    }
+    .link-group:first-child .ef-group-head {
+        margin-top: 1.75rem;
+    }
+    .links-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr));
+        gap: 1rem;
+        margin: 1.25rem 0 0;
+        padding: 0;
+        list-style: none;
+    }
+    .link-card {
+        display: grid;
+        grid-template-columns: 2.75rem minmax(0, 1fr);
+        align-items: start;
+        gap: 0.9rem;
+        height: 100%;
+        padding: 1.05rem 1.15rem;
+        transition: background-color 0.15s, border-color 0.15s;
+    }
+    .link-card:is(:hover, :focus-visible) {
+        border-color: var(--ef-ink);
+    }
+    .link-avatar {
+        width: 2.75rem;
+        height: 2.75rem;
+        flex: none;
+    }
+    .link-avatar-img {
+        width: 100%;
+        height: 100%;
+        border: 1px solid var(--ef-rule);
+    }
+    .link-monogram {
+        display: grid;
+        place-items: center;
+        width: 100%;
+        height: 100%;
+        font-family: var(--ef-font-ui);
+        font-size: 1.15rem;
+        font-weight: 700;
+        color: var(--ef-tag-fg);
+        background: linear-gradient(
+            -45deg,
+            transparent calc(var(--ef-cut) - 0.5px),
+            var(--ef-tag-bg) var(--ef-cut)
+        );
+        transition: background 0.15s, color 0.15s;
+    }
+    .link-card:is(:hover, :focus-visible) .link-monogram {
+        background: linear-gradient(
+            -45deg,
+            transparent calc(var(--ef-cut) - 0.5px),
+            var(--ef-signal) var(--ef-cut)
+        );
+        color: var(--ef-on-signal);
+    }
+    .link-info {
+        display: grid;
+        gap: 0.25rem;
+        min-width: 0;
+    }
+    .link-title-row {
+        display: flex;
+        align-items: baseline;
+        gap: 0.45rem;
+    }
+    .link-title {
+        font-family: var(--ef-font-ui);
+        font-size: 1.05rem;
+        font-weight: 700;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+    }
+    .link-arrow {
+        margin-left: auto;
+        transition: transform 0.18s var(--ef-snap), color 0.15s;
+    }
+    .link-card:is(:hover, :focus-visible) .link-arrow {
+        color: var(--ef-ink);
+        transform: translate(2px, -2px);
+    }
+    .link-host {
+        margin: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .link-desc {
+        margin: 0.25rem 0 0;
+        font-size: 0.88rem;
+        line-height: 1.6;
+        color: var(--ef-ink-2);
+    }
 </style>

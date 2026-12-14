@@ -297,7 +297,7 @@ H<sub>2</sub>O 与 x<sup>2</sup>
 
 ## 继续阅读
 
-本文覆盖的是 Markdown 与基础排版。提示块、仓库卡片等内容见[扩展组件示例](/posts/markdown-extended/)；视频嵌入见[媒体示例](/posts/video/)。
+本文覆盖的是 Markdown 与基础排版。提示块等扩展内容见[扩展组件示例](/posts/markdown-extended/)；视频嵌入见[媒体示例](/posts/video/)。
 
 [^layout]: 排版样本既展示正常内容，也保留嵌套列表、长行和重复脚注等边界情况，方便持续检查阅读体验。
 [^syntax]: 本文使用当前站点的 Markdown 渲染能力，包括管道表格、任务列表、脚注，以及已配置的数学公式支持。

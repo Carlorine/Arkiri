@@ -1,27 +1,28 @@
+import { arkiriStudio } from "@arkiri/studio";
 import sitemap from "@astrojs/sitemap";
 import svelte from "@astrojs/svelte";
 import tailwind from "@astrojs/tailwind";
 import { pluginCollapsibleSections } from "@expressive-code/plugin-collapsible-sections";
 import swup from "@swup/astro";
+import { defineConfig } from "astro/config";
 import expressiveCode from "astro-expressive-code";
 import icon from "astro-icon";
-import { defineConfig } from "astro/config";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeComponents from "rehype-components"; /* Render the custom directive content */
 import rehypeKatex from "rehype-katex";
 import rehypeSlug from "rehype-slug";
 import remarkDirective from "remark-directive"; /* Handle directives */
-import remarkGithubAdmonitionsToDirectives from "remark-github-admonitions-to-directives";
 import remarkMath from "remark-math";
 import remarkSectionize from "remark-sectionize";
 import { expressiveCodeConfig } from "./src/config.ts";
+import { studioCollections } from "./src/content/schema.ts";
+import { pluginCustomCopyButton } from "./src/plugins/expressive-code/custom-copy-button.js";
 import { pluginLanguageBadge } from "./src/plugins/expressive-code/language-badge.ts";
 import { AdmonitionComponent } from "./src/plugins/rehype-component-admonition.mjs";
-import { GithubCardComponent } from "./src/plugins/rehype-component-github-card.mjs";
 import { parseDirectiveNode } from "./src/plugins/remark-directive-rehype.js";
 import { remarkExcerpt } from "./src/plugins/remark-excerpt.js";
+import { remarkGithubAdmonitions } from "./src/plugins/remark-github-admonitions.mjs";
 import { remarkReadingTime } from "./src/plugins/remark-reading-time.mjs";
-import { pluginCustomCopyButton } from "./src/plugins/expressive-code/custom-copy-button.js";
 
 // https://astro.build/config
 export default defineConfig({
@@ -48,7 +49,7 @@ export default defineConfig({
 		}),
 		icon({
 			include: {
-				"preprocess: vitePreprocess(),": ["*"],
+				"material-symbols": ["*"],
 				"fa6-brands": ["*"],
 				"fa6-regular": ["*"],
 				"fa6-solid": ["*"],
@@ -57,11 +58,12 @@ export default defineConfig({
 		expressiveCode({
 			themes: [expressiveCodeConfig.lightTheme, expressiveCodeConfig.theme],
 			useDarkModeMediaQuery: false,
-			themeCssSelector: (theme) => theme.type === "dark" ? ":root.dark" : ":root:not(.dark)",
+			themeCssSelector: (theme) =>
+				theme.type === "dark" ? ":root.dark" : ":root:not(.dark)",
 			plugins: [
 				pluginCollapsibleSections(),
 				pluginLanguageBadge(),
-				pluginCustomCopyButton()
+				pluginCustomCopyButton(),
 			],
 			defaultProps: {
 				wrap: true,
@@ -69,7 +71,8 @@ export default defineConfig({
 			styleOverrides: {
 				// Opaque equivalents let syntax contrast correction account for the
 				// translucent frame over the reading sheet. CSS paints the frame once.
-				codeBackground: ({ theme }) => theme.type === "dark" ? "#353535" : "#f2f2f2",
+				codeBackground: ({ theme }) =>
+					theme.type === "dark" ? "#353535" : "#f2f2f2",
 				gutterForeground: "var(--ef-ink-2)",
 				gutterHighlightForeground: "var(--ef-ink)",
 				borderRadius: "0.75rem",
@@ -86,27 +89,30 @@ export default defineConfig({
 					editorActiveTabIndicatorBottomColor: "var(--primary)",
 					editorActiveTabIndicatorTopColor: "none",
 					editorTabBarBorderBottomColor: "var(--codeblock-topbar-bg)",
-					terminalTitlebarBorderBottomColor: "none"
+					terminalTitlebarBorderBottomColor: "none",
 				},
 				textMarkers: {
 					delHue: 0,
 					insHue: 180,
-					markHue: 250
-				}
+					markHue: 250,
+				},
 			},
 			frames: {
 				showCopyToClipboardButton: false,
-			}
+			},
 		}),
-        svelte(),
+		svelte(),
 		sitemap(),
+		arkiriStudio({
+			collections: studioCollections,
+		}),
 	],
 	markdown: {
 		remarkPlugins: [
 			remarkMath,
 			remarkReadingTime,
 			remarkExcerpt,
-			remarkGithubAdmonitionsToDirectives,
+			remarkGithubAdmonitions,
 			remarkDirective,
 			remarkSectionize,
 			parseDirectiveNode,
@@ -118,7 +124,6 @@ export default defineConfig({
 				rehypeComponents,
 				{
 					components: {
-						github: GithubCardComponent,
 						note: (x, y) => AdmonitionComponent(x, y, "note"),
 						tip: (x, y) => AdmonitionComponent(x, y, "tip"),
 						important: (x, y) => AdmonitionComponent(x, y, "important"),
