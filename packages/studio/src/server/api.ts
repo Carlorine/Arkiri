@@ -28,6 +28,7 @@ export interface StudioApiDependencies {
 	options: ResolvedStudioOptions;
 	storage: StorageAdapter;
 	mediaAdapter: MediaAdapter;
+	onContentChange?: () => Promise<void>;
 }
 
 export type StudioConnectMiddleware = (
@@ -413,6 +414,7 @@ async function handleApiRequest(
 				body: body.body,
 				createStyle: body.createStyle,
 			});
+			await deps.onContentChange?.();
 			sendJson(res, 201, created);
 			return;
 		}
@@ -440,6 +442,7 @@ async function handleApiRequest(
 				frontmatter: body.frontmatter,
 				body: body.body,
 			});
+			await deps.onContentChange?.();
 			sendJson(res, 200, updated);
 			return;
 		}
@@ -467,6 +470,7 @@ async function handleApiRequest(
 			await deps.storage.deleteItem(validCollection, validId, {
 				deleteMedia,
 			});
+			await deps.onContentChange?.();
 			sendJson(res, 200, {
 				ok: true,
 				collection: validCollection,

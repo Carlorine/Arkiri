@@ -1,0 +1,28 @@
+---
+import StudioApp from "./components/StudioApp.svelte";
+import "./styles/studio.css";
+---
+
+<!doctype html>
+<html lang="en" data-theme="light">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="robots" content="noindex, nofollow" />
+		<title>Arkiri Studio</title>
+		<script is:inline>
+			(() => {
+				try {
+					const saved = window.localStorage.getItem("arkiri-studio-theme");
+					const theme = saved === "dark" ? "dark" : "light";
+					document.documentElement.dataset.theme = theme;
+				} catch {
+					document.documentElement.dataset.theme = "light";
+				}
+			})();
+		</script>
+	</head>
+	<body>
+		<StudioApp client:only="svelte" />
+	</body>
+</html>

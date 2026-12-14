@@ -1,0 +1,132 @@
+:root {
+	color-scheme: light;
+	--st-bg: #ffffff;
+	--st-bg-subtle: #fbfbfa;
+	--st-bg-hover: #f2f2f0;
+	--st-bg-active: #eaeae7;
+	--st-surface: #ffffff;
+	--st-surface-elevated: #ffffff;
+
+	--st-border: #e9e9e7;
+	--st-border-strong: #d3d1cb;
+
+	--st-text: #37352f;
+	--st-text-muted: #787774;
+	--st-text-faint: #9b9a97;
+
+	--st-accent: #2383e2;
+	--st-accent-soft: rgba(35, 131, 226, 0.12);
+	--st-danger: #eb5757;
+	--st-danger-soft: rgba(235, 87, 87, 0.12);
+	--st-warning: #d9730d;
+	--st-success: #0f7b6c;
+
+	--st-shadow-sm: 0 1px 2px rgba(15, 15, 15, 0.05);
+	--st-shadow-md: 0 8px 24px rgba(15, 15, 15, 0.12), 0 0 0 1px rgba(15, 15, 15, 0.05);
+
+	--st-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter",
+		"Noto Sans SC", sans-serif;
+	--st-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco,
+		Consolas, monospace;
+
+	--st-radius-sm: 4px;
+	--st-radius-md: 6px;
+	--st-radius-lg: 10px;
+}
+
+:root[data-theme="dark"] {
+	color-scheme: dark;
+	--st-bg: #191919;
+	--st-bg-subtle: #202020;
+	--st-bg-hover: #2c2c2c;
+	--st-bg-active: #343434;
+	--st-surface: #1f1f1f;
+	--st-surface-elevated: #252525;
+
+	--st-border: #2f2f2f;
+	--st-border-strong: #444444;
+
+	--st-text: #e6e6e4;
+	--st-text-muted: #9b9a97;
+	--st-text-faint: #6f6e6b;
+
+	--st-accent: #529cca;
+	--st-accent-soft: rgba(82, 156, 202, 0.18);
+	--st-danger: #ff7369;
+	--st-danger-soft: rgba(255, 115, 105, 0.18);
+	--st-warning: #ffa344;
+	--st-success: #4dab9a;
+
+	--st-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+	--st-shadow-md: 0 12px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	background: var(--st-bg);
+	color: var(--st-text);
+	font-family: var(--st-font-sans);
+	font-size: 14px;
+	line-height: 1.5;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input,
+select,
+textarea {
+	font-family: inherit;
+	font-size: inherit;
+	color: inherit;
+}
+
+button {
+	background: none;
+	border: none;
+	padding: 0;
+	cursor: pointer;
+}
+
+a {
+	color: inherit;
+	text-decoration: none;
+}
+
+:focus-visible {
+	outline: 2px solid var(--st-accent);
+	outline-offset: 1px;
+}
+
+::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+	background: var(--st-border-strong);
+	border-radius: 999px;
+	border: 2px solid transparent;
+	background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+	background: var(--st-text-faint);
+	border: 2px solid transparent;
+	background-clip: content-box;
+}
