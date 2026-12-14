@@ -1,19 +1,222 @@
 ---
+import path from "node:path";
+import UiText from "@components/common/UiText.astro";
+import ImageWrapper from "@components/misc/ImageWrapper.astro";
+import Markdown from "@components/misc/Markdown.astro";
 import MainGridLayout from "@layouts/MainGridLayout.astro";
+import { getSortedProjects } from "@utils/content-utils";
+import { efDate } from "@utils/post-index";
+import { getDir } from "@utils/url-utils";
+import type { ProjectStatus } from "@/content/schema";
+
+const projects = await getSortedProjects();
+const renderedProjects = await Promise.all(
+	projects.map(async (entry) => {
+		const { Content } = await entry.render();
+		return { entry, Content };
+	}),
+);
+
+const statusMeta: Record<
+	ProjectStatus,
+	{ en: string; zh: string; className: string }
+> = {
+	active: { en: "Active", zh: "维护中", className: "ef-state" },
+	wip: { en: "WIP", zh: "开发中", className: "ef-state is-draft" },
+	archived: { en: "Archived", zh: "已归档", className: "ef-state is-hidden" },
+};
 ---
 
 <MainGridLayout title="Projects" showProfile={false} showWidgets={false}>
-    <section aria-labelledby="projects-heading" data-pagefind-ignore>
+    <section class="projects-page" aria-labelledby="projects-heading">
         <header class="ef-sheet-head">
-            <h1 id="projects-heading" class="ef-read">Projects</h1>
+            <h1 id="projects-heading" class="ef-read">
+                <UiText en="Projects" zh="项目" />
+            </h1>
+            <p class="ef-field">
+                {projects.length} <UiText en={projects.length === 1 ? "project" : "projects"} zh="个项目" />
+            </p>
         </header>
-        <p class="section-empty">
-            <span data-l="en">Projects will appear here as they are added.</span>
-            <span data-l="zh">添加的项目会显示在这里。</span>
-        </p>
+
+        {renderedProjects.length === 0 ? (
+            <p class="ef-empty" data-pagefind-ignore>
+                <UiText
+                    en="Projects will appear here as they are added."
+                    zh="添加的项目会显示在这里。"
+                />
+            </p>
+        ) : (
+            <ul class="projects-list">
+                {renderedProjects.map(({ entry, Content }, index) => {
+                    const status = statusMeta[entry.data.status];
+                    const hasLinks = Boolean(entry.data.demo || entry.data.repo);
+                    return (
+                        <li class="ef-in-come" style={`--i: ${Math.min(index, 6)}`}>
+                            <article class:list={["ef-panel", "project-card", { "is-featured": entry.data.featured }]}>
+                                {entry.data.image && (
+                                    <ImageWrapper
+                                        src={entry.data.image}
+                                        basePath={path.join("content/projects/", getDir(entry.id))}
+                                        class="project-cover"
+                                        alt={entry.data.title}
+                                    />
+                                )}
+
+                                <header class="project-head">
+                                    <div class="project-meta">
+                                        {entry.data.featured && (
+                                            <span class="ef-state is-alert">
+                                                <UiText en="Featured" zh="精选" />
+                                            </span>
+                                        )}
+                                        <span class={status.className}>
+                                            <UiText en={status.en} zh={status.zh} />
+                                        </span>
+                                        {entry.data.draft && (
+                                            <span class="ef-state is-draft">
+                                                <UiText en="Draft" zh="草稿" />
+                                            </span>
+                                        )}
+                                        <time class="ef-field project-date" datetime={entry.data.published.toISOString()}>
+                                            {efDate(entry.data.published)}
+                                        </time>
+                                    </div>
+                                    <h2 class="project-title ef-read">{entry.data.title}</h2>
+                                    {entry.data.description && (
+                                        <p class="project-desc ef-read">{entry.data.description}</p>
+                                    )}
+                                </header>
+
+                                {entry.body.trim().length > 0 && (
+                                    <Markdown class="project-body ef-prose">
+                                        <Content />
+                                    </Markdown>
+                                )}
+
+                                {(entry.data.tags.length > 0 || hasLinks) && (
+                                    <footer class="project-foot">
+                                        {entry.data.tags.length > 0 && (
+                                            <ul class="project-tags" aria-label="Tech stack">
+                                                {entry.data.tags.map((tag) => (
+                                                    <li><span class="ef-chip">{tag}</span></li>
+                                                ))}
+                                            </ul>
+                                        )}
+                                        {hasLinks && (
+                                            <div class="ef-actions project-actions">
+                                                {entry.data.demo && (
+                                                    <a
+                                                        class="ef-btn small go"
+                                                        href={entry.data.demo}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                    >
+                                                        <UiText en="Demo" zh="预览" />
+                                                        <span aria-hidden="true">↗</span>
+                                                    </a>
+                                                )}
+                                                {entry.data.repo && (
+                                                    <a
+                                                        class="ef-btn small"
+                                                        href={entry.data.repo}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                    >
+                                                        <UiText en="Repository" zh="源码" />
+                                                        <span aria-hidden="true">↗</span>
+                                                    </a>
+                                                )}
+                                            </div>
+                                        )}
+                                    </footer>
+                                )}
+                            </article>
+                        </li>
+                    );
+                })}
+            </ul>
+        )}
     </section>
 </MainGridLayout>
 
 <style>
-    .section-empty { margin-top: 1.5rem; color: var(--ef-ink-2); }
+    .projects-list {
+        display: grid;
+        gap: 1.5rem;
+        margin: 1.75rem 0 0;
+        padding: 0;
+        list-style: none;
+    }
+    .project-card {
+        display: grid;
+        gap: 1rem;
+        padding: 1.4rem 1.5rem;
+    }
+    .project-card.is-featured::before {
+        background: var(--ef-trace);
+        transform: scaleX(0.28);
+    }
+    .project-cover {
+        border: 1px solid var(--ef-rule);
+        aspect-ratio: 16 / 9;
+    }
+    .project-head {
+        display: grid;
+        gap: 0.55rem;
+    }
+    .project-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem 0.65rem;
+    }
+    .project-date {
+        margin-left: auto;
+    }
+    .project-title {
+        margin: 0;
+        font-family: var(--ef-font-ui);
+        font-size: clamp(1.25rem, 2.5vw, 1.5rem);
+        font-weight: 700;
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+    }
+    .project-desc {
+        margin: 0;
+        font-size: 0.96rem;
+        line-height: 1.7;
+        color: var(--ef-ink-2);
+    }
+    .project-card :global(.project-body) {
+        --ef-t-body: 0.92rem;
+        max-width: 100%;
+        padding-top: 0.85rem;
+        border-top: 1px solid var(--ef-rule);
+    }
+    .project-card :global(.project-body > :first-child) {
+        margin-top: 0;
+    }
+    .project-card :global(.project-body > :last-child) {
+        margin-bottom: 0;
+    }
+    .project-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.85rem 1rem;
+        padding-top: 0.85rem;
+        border-top: 1px solid var(--ef-rule);
+    }
+    .project-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+    .project-actions {
+        margin-left: auto;
+    }
 </style>

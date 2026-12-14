@@ -15,7 +15,7 @@
     line-height: 1.85;
     color: var(--ef-ink);
 
-    /* kept for the GitHub card and admonitions, which read these */
+    /* kept for admonitions, which read these */
     --tw-prose-body: var(--ef-ink);
     --tw-prose-headings: var(--ef-ink);
     --tw-prose-lead: var(--ef-ink-2);

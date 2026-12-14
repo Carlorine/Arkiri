@@ -80,16 +80,12 @@
   box-shadow: inset 0 -2px 0 var(--ef-trace);
 }
 
-/* Card links: the kit underlines every prose link (a yellow block on light,
-   a yellow line on dark). A card is a whole block of text, so every line
-   inside it inherited that underline. The markdown layer already skips
-   .no-styling; the kit layer did not. Exclude those links here, for both
-   themes, instead of touching endfield.css.
-   The last selector is 0,3,1 so it also outweighs the dark rule
-   `:root.dark .ef-prose a` (0,2,1), whatever the stylesheet order. */
+/* Unstyled prose links: the kit underlines every prose link (a yellow block on
+   light, a yellow line on dark). The markdown layer already skips .no-styling;
+   the kit layer did not. Exclude those links here, for both themes, instead of
+   touching endfield.css. */
 .ef-prose a.no-styling,
-.ef-prose a.card-github,
-.ef-prose a.card-github.no-styling {
+:root.dark .ef-prose a.no-styling {
   text-decoration: none;
 }
 

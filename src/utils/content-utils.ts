@@ -112,3 +112,65 @@ export async function getCategoryList(): Promise<Category[]> {
 	}
 	return ret;
 }
+
+export async function getSortedNotes(): Promise<CollectionEntry<"notes">[]> {
+	const allNotes = await getCollection("notes", ({ data }) => {
+		return import.meta.env.PROD ? data.draft !== true : true;
+	});
+
+	return allNotes.sort((a, b) => {
+		return b.data.published.getTime() - a.data.published.getTime();
+	});
+}
+
+export async function getSortedProjects(): Promise<
+	CollectionEntry<"projects">[]
+> {
+	const allProjects = await getCollection("projects", ({ data }) => {
+		return import.meta.env.PROD ? data.draft !== true : true;
+	});
+
+	return allProjects.sort((a, b) => {
+		if (a.data.featured !== b.data.featured) {
+			return a.data.featured ? -1 : 1;
+		}
+		return b.data.published.getTime() - a.data.published.getTime();
+	});
+}
+
+export type LinkGroup = {
+	group: string;
+	items: CollectionEntry<"links">[];
+};
+
+export async function getGroupedLinks(): Promise<LinkGroup[]> {
+	const allLinks = await getCollection("links", ({ data }) => {
+		return import.meta.env.PROD ? data.draft !== true : true;
+	});
+
+	const grouped = new Map<string, CollectionEntry<"links">[]>();
+	for (const entry of allLinks) {
+		const groupName = entry.data.group.trim() || "Friends";
+		const bucket = grouped.get(groupName);
+		if (bucket) {
+			bucket.push(entry);
+		} else {
+			grouped.set(groupName, [entry]);
+		}
+	}
+
+	const groupNames = Array.from(grouped.keys()).sort((a, b) => {
+		if (a === "Friends") return -1;
+		if (b === "Friends") return 1;
+		return a.toLowerCase().localeCompare(b.toLowerCase());
+	});
+
+	return groupNames.map((group) => {
+		const items = (grouped.get(group) ?? []).sort((a, b) => {
+			const diff = b.data.published.getTime() - a.data.published.getTime();
+			if (diff !== 0) return diff;
+			return a.data.title.localeCompare(b.data.title);
+		});
+		return { group, items };
+	});
+}

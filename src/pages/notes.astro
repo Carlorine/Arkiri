@@ -1,19 +1,146 @@
 ---
+import UiText from "@components/common/UiText.astro";
+import Markdown from "@components/misc/Markdown.astro";
 import MainGridLayout from "@layouts/MainGridLayout.astro";
+import { getSortedNotes } from "@utils/content-utils";
+import { efDate } from "@utils/post-index";
+
+const notes = await getSortedNotes();
+const renderedNotes = await Promise.all(
+	notes.map(async (entry, index) => {
+		const { Content } = await entry.render();
+		const number = `N.${String(notes.length - index).padStart(3, "0")}`;
+		return { entry, Content, number };
+	}),
+);
 ---
 
 <MainGridLayout title="Notes" showProfile={false} showWidgets={false}>
-    <section aria-labelledby="notes-heading" data-pagefind-ignore>
+    <section class="notes-page" aria-labelledby="notes-heading">
         <header class="ef-sheet-head">
-            <h1 id="notes-heading" class="ef-read">Notes</h1>
+            <h1 id="notes-heading" class="ef-read">
+                <UiText en="Notes" zh="笔记" />
+            </h1>
+            <p class="ef-field">
+                {notes.length} <UiText en={notes.length === 1 ? "note" : "notes"} zh="条记录" />
+            </p>
         </header>
-        <p class="section-empty">
-            <span data-l="en">Notes will appear here when they are published.</span>
-            <span data-l="zh">发布的笔记会显示在这里。</span>
-        </p>
+
+        {renderedNotes.length === 0 ? (
+            <p class="ef-empty" data-pagefind-ignore>
+                <UiText
+                    en="Notes will appear here when they are published."
+                    zh="发布的笔记会显示在这里。"
+                />
+            </p>
+        ) : (
+            <ol class="notes-list">
+                {renderedNotes.map(({ entry, Content, number }, index) => (
+                    <li class="ef-in-come" style={`--i: ${Math.min(index, 6)}`}>
+                        <article class="ef-panel note-card">
+                            <header class="note-head">
+                                <div class="note-meta">
+                                    <span class="ef-tag">{number}</span>
+                                    <time class="ef-field" datetime={entry.data.published.toISOString()}>
+                                        {efDate(entry.data.published)}
+                                    </time>
+                                    {entry.data.updated && (
+                                        <span class="ef-field note-updated">
+                                            <UiText en="Updated" zh="更新于" /> {efDate(entry.data.updated)}
+                                        </span>
+                                    )}
+                                    {entry.data.draft && (
+                                        <span class="ef-state is-draft">
+                                            <UiText en="Draft" zh="草稿" />
+                                        </span>
+                                    )}
+                                </div>
+                                <h2 class="note-title ef-read">{entry.data.title}</h2>
+                                {entry.data.description && (
+                                    <p class="note-desc ef-read">{entry.data.description}</p>
+                                )}
+                            </header>
+
+                            {entry.body.trim().length > 0 && (
+                                <Markdown class="note-body ef-prose">
+                                    <Content />
+                                </Markdown>
+                            )}
+
+                            {entry.data.tags.length > 0 && (
+                                <ul class="note-tags" aria-label="Tags">
+                                    {entry.data.tags.map((tag) => (
+                                        <li><span class="ef-chip">{tag}</span></li>
+                                    ))}
+                                </ul>
+                            )}
+                        </article>
+                    </li>
+                ))}
+            </ol>
+        )}
     </section>
 </MainGridLayout>
 
 <style>
-    .section-empty { margin-top: 1.5rem; color: var(--ef-ink-2); }
+    .notes-list {
+        display: grid;
+        gap: 1.5rem;
+        margin: 1.75rem 0 0;
+        padding: 0;
+        list-style: none;
+    }
+    .note-card {
+        display: grid;
+        gap: 1rem;
+        padding: 1.4rem 1.5rem;
+    }
+    .note-head {
+        display: grid;
+        gap: 0.55rem;
+    }
+    .note-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem 0.75rem;
+    }
+    .note-updated {
+        padding-left: 0.75rem;
+        border-left: 1px solid var(--ef-rule);
+    }
+    .note-title {
+        margin: 0;
+        font-family: var(--ef-font-ui);
+        font-size: clamp(1.2rem, 2.4vw, 1.45rem);
+        font-weight: 700;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+    }
+    .note-desc {
+        margin: 0;
+        font-size: 0.95rem;
+        line-height: 1.7;
+        color: var(--ef-ink-2);
+    }
+    .note-card :global(.note-body) {
+        --ef-t-body: 0.94rem;
+        max-width: 100%;
+        padding-top: 0.9rem;
+        border-top: 1px solid var(--ef-rule);
+    }
+    .note-card :global(.note-body > :first-child) {
+        margin-top: 0;
+    }
+    .note-card :global(.note-body > :last-child) {
+        margin-bottom: 0;
+    }
+    .note-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin: 0.2rem 0 0;
+        padding: 0;
+        list-style: none;
+    }
 </style>

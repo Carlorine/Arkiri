@@ -26,7 +26,6 @@ lang: zh_CN
 | [图片图注](#图片与图注) | 本地图片、远程图片、大图查看 |
 | [音频视频](#音频与视频) | 原生播放器、字幕轨道 |
 | [外部嵌入](#外部视频与网页嵌入) | YouTube、Bilibili、iframe |
-| [仓库卡片](#github-仓库卡片) | GitHub 仓库信息 |
 
 本文对应本项目当前启用的 Markdown、GFM、数学公式、指令组件和代码插件。音视频与折叠等使用原生 HTML。Markdown 文件中的 HTML 可以直接渲染；React、Svelte 组件和 MDX 导入没有在当前文章管线中启用。
 
@@ -725,18 +724,6 @@ Markdown 没有独立的音视频简写，直接使用 HTML 的 `<audio>` 和 `<
 ```
 
 其他允许嵌入的网站也可使用 `iframe`。目标网站的安全策略、登录状态、地区与网络会影响显示；不允许嵌入的页面，请改成普通链接。
-
-## GitHub 仓库卡片
-
-用一条指令生成仓库卡片，参数为 `拥有者/仓库名`。页面打开后会通过 GitHub API 获取描述、星标、分支、许可和主要语言。
-
-::github{repo="withastro/astro"}
-
-```markdown
-::github{repo="withastro/astro"}
-```
-
-仓库卡片依赖外部网络和 GitHub API 配额。若数据没有加载，可以直接[在 GitHub 查看 Astro 仓库](https://github.com/withastro/astro)。这里只需两条冒号 `::`，无需结束行。
 
 ## 从样例到自己的文章
 

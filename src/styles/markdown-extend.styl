@@ -1,9 +1,8 @@
 /*
- * Admonitions and the GitHub link card.
+ * Admonitions.
  *
  * Admonitions are the kit's notice: a tinted plate, a yellow flag in front of
  * the title, ink text. No per-type hue, no red, no frame.
- * The GitHub card is a flat white block with square corners and ink text.
  */
 .custom-md
 
@@ -50,84 +49,3 @@
     margin-left: auto
     margin-right: auto
     max-width: 100%
-
-a.card-github
-  display: block
-  position: relative
-  margin: 1.5rem 0
-  padding: 1.15rem 1.35rem
-  border: 0
-  background: var(--ef-panel)
-  color: var(--ef-ink)
-  border-radius: 0
-  text-decoration: none
-  transition: background-color 140ms var(--ef-ease)
-
-  &:hover
-    background: var(--ef-chip)
-
-  .gc-titlebar
-    display: flex
-    align-items: center
-    justify-content: space-between
-    gap: 1rem
-    margin-bottom: 0.5rem
-    font-family: var(--ef-font-ui)
-    font-size: 1rem
-    font-weight: 700
-    color: var(--ef-ink)
-
-  .gc-titlebar-left
-    display: flex
-    align-items: center
-    min-width: 0
-
-  .gc-owner
-    display: flex
-    align-items: center
-    gap: 0.25rem
-    min-width: 0
-
-  .gc-user
-    color: var(--ef-ink-2)
-    font-weight: 600
-
-  .gc-divider
-    margin: 0 0.25rem
-    color: var(--ef-rule)
-
-  .gc-repo
-    overflow: hidden
-    text-overflow: ellipsis
-    white-space: nowrap
-
-  .github-logo
-    flex: none
-    width: 1.1rem
-    height: 1.1rem
-
-  .gc-description
-    margin: 0.35rem 0 0.7rem
-    color: var(--ef-ink-2)
-    font-size: 0.875rem
-    line-height: 1.6
-
-  .gc-infobar
-    display: flex
-    flex-wrap: wrap
-    gap: 1rem
-    color: var(--ef-ink-2)
-    font-family: var(--ef-font-ui)
-    font-size: 0.8125rem
-    font-stretch: var(--ef-wide)
-    font-variant-numeric: tabular-nums
-
-  .gc-avatar
-    display: none
-
-  &.fetch-waiting
-    pointer-events: none
-    opacity: 0.6
-
-  &.fetch-error
-    border-color: var(--ef-ink)

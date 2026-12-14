@@ -1,0 +1,17 @@
+{
+	"name": "@arkiri/studio",
+	"version": "0.1.0",
+	"type": "module",
+	"private": true,
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"default": "./src/index.ts"
+		}
+	},
+	"peerDependencies": {
+		"astro": "^5.0.0"
+	},
+	"dependencies": {},
+	"devDependencies": {}
+}
