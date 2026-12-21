@@ -769,13 +769,6 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 					>
 						<span class="st-doc-top">
 							<span class="st-doc-title">{item.title || item.slug}</span>
-							{#if item.draft}
-								<span
-									class="st-draft-dot"
-									title="Draft"
-									aria-label="Draft"
-								></span>
-							{/if}
 						</span>
 						<span class="st-doc-meta">
 							<span class="st-doc-date">{item.published || "No date"}</span>
@@ -1524,14 +1517,6 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 	font-weight: 600;
 }
 
-.st-draft-dot {
-	width: 6px;
-	height: 6px;
-	border-radius: 999px;
-	background: var(--st-warning);
-	flex-shrink: 0;
-}
-
 .st-doc-meta {
 	display: flex;
 	align-items: center;
@@ -1549,9 +1534,16 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 }
 
 .st-doc-draft-label {
+	display: inline-flex;
+	align-items: center;
+	height: 15px;
+	padding: 0 5px;
+	border-radius: 3px;
+	background: var(--st-bg-hover);
 	font-size: 10px;
 	font-weight: 500;
-	color: var(--st-warning);
+	line-height: 1;
+	color: var(--st-text-faint);
 	flex-shrink: 0;
 }
 

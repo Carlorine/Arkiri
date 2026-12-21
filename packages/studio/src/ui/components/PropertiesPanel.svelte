@@ -567,7 +567,7 @@ function isSafeHttpUrl(value: string): boolean {
 }
 
 .st-summary-chip.is-draft {
-	color: var(--st-warning);
+	color: var(--st-text-faint);
 }
 
 .st-props-table {

@@ -918,7 +918,7 @@ try {
 	await page.waitForFunction(
 		(slug) => {
 			const row = document.querySelector('[data-testid="studio-item-' + slug + '"]');
-			return !!row?.querySelector(".st-draft-dot");
+			return !!row?.querySelector(".st-doc-draft-label") && !row.querySelector(".st-draft-dot");
 		},
 		CONFIG.testSlug,
 		{ timeout: 10_000 },
@@ -940,7 +940,7 @@ try {
 	await page.waitForFunction(
 		(slug) => {
 			const row = document.querySelector('[data-testid="studio-item-' + slug + '"]');
-			return !!row && !row.querySelector(".st-draft-dot");
+			return !!row && !row.querySelector(".st-doc-draft-label");
 		},
 		CONFIG.testSlug,
 		{ timeout: 10_000 },
