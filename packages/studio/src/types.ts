@@ -63,6 +63,7 @@ export type FrontmatterData = Record<string, unknown>;
 export interface StudioItemSummary {
 	id: string;
 	slug: string;
+	parentId?: string;
 	collection: string;
 	title: string;
 	published: string;
@@ -86,6 +87,8 @@ export interface StudioItemDetail extends StudioItemSummary {
 
 export interface CreateItemInput {
 	slug: string;
+	parentId?: string;
+	copyMediaFromId?: string;
 	title?: string;
 	frontmatter?: Record<string, unknown>;
 	body?: string;

@@ -28,6 +28,8 @@ export interface StudioConfigResponse {
 export interface CreateItemPayload {
 	collection: string;
 	slug: string;
+	parentId?: string;
+	copyMediaFromId?: string;
 	title?: string;
 	frontmatter?: FrontmatterData;
 	body?: string;

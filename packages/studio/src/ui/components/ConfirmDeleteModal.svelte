@@ -5,6 +5,7 @@ import type { StudioItemSummary } from "../../types.ts";
 interface Props {
 	open: boolean;
 	item: StudioItemSummary | null;
+	descendantCount?: number;
 	submitting?: boolean;
 	error?: string | null;
 	onclose: () => void;
@@ -14,6 +15,7 @@ interface Props {
 const {
 	open,
 	item,
+	descendantCount = 0,
 	submitting = false,
 	error = null,
 	onclose,
@@ -85,6 +87,20 @@ function handleKeydown(event: KeyboardEvent) {
 				</span>
 				<code class="st-file-path">{item.filePath}</code>
 			</div>
+
+			{#if descendantCount > 0}
+				<div
+					class="st-descendant-warning"
+					role="alert"
+					data-testid="studio-delete-descendants-warning"
+				>
+					Deleting this page will also delete its
+					<strong>
+						{descendantCount}
+						{descendantCount === 1 ? "sub-page" : "sub-pages"}
+					</strong>.
+				</div>
+			{/if}
 
 			{#if item.isBundle}
 				<p class="st-bundle-note">
@@ -236,6 +252,16 @@ function handleKeydown(event: KeyboardEvent) {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+.st-descendant-warning {
+	padding: 8px 10px;
+	border-radius: var(--st-radius-md);
+	background: var(--st-danger-soft);
+	border: 1px solid var(--st-danger);
+	color: var(--st-danger);
+	font-size: 12.5px;
+	line-height: 1.45;
 }
 
 .st-bundle-note {

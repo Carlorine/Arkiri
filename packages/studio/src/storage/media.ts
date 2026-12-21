@@ -215,8 +215,26 @@ export class LocalMediaAdapter implements MediaAdapter {
 			targetDir = path.resolve(ctx.itemDir);
 			url = `./${safeFilename}`;
 		} else {
+			const slugSegments = ctx.slug.split("/");
+			if (
+				ctx.slug.length === 0 ||
+				ctx.slug.includes("\\") ||
+				ctx.slug.includes("\0") ||
+				slugSegments.some(
+					(segment) =>
+						segment.length === 0 || segment === "." || segment === "..",
+				)
+			) {
+				throw new StudioError(
+					400,
+					"INVALID_SLUG",
+					`Invalid media slug "${ctx.slug}".`,
+				);
+			}
 			const mediaRoot = path.resolve(ctx.publicDir, "media");
-			targetDir = path.resolve(mediaRoot, ctx.collection, ctx.slug);
+			targetDir = path.resolve(
+				path.join(ctx.publicDir, "media", ctx.collection, ...slugSegments),
+			);
 			if (!targetDir.startsWith(`${mediaRoot}${path.sep}`)) {
 				throw new StudioError(
 					400,
@@ -224,7 +242,7 @@ export class LocalMediaAdapter implements MediaAdapter {
 					"Resolved media directory escapes public/media.",
 				);
 			}
-			url = `/media/${ctx.collection}/${ctx.slug}/${safeFilename}`;
+			url = `/media/${ctx.collection}/${slugSegments.join("/")}/${safeFilename}`;
 		}
 
 		await fs.mkdir(targetDir, { recursive: true });

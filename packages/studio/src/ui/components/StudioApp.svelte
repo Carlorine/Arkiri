@@ -6,6 +6,7 @@ import type {
 	StudioItemSummary,
 } from "../../types.ts";
 import {
+	createItem,
 	deleteItem,
 	fetchConfig,
 	fetchItem,
@@ -64,7 +65,13 @@ let loadingItems = $state(false);
 let loadingItem = $state(false);
 let saving = $state(false);
 
+const SIDEBAR_WIDTH_STORAGE_KEY = "arkiri-studio-sidebar-width";
+const MIN_SIDEBAR_WIDTH = 210;
+const DEFAULT_SIDEBAR_WIDTH = 260;
+const MAX_SIDEBAR_WIDTH = 480;
+
 let sidebarOpen = $state(true);
+let sidebarWidth = $state(DEFAULT_SIDEBAR_WIDTH);
 let previewOpen = $state(true);
 let previewWidth = $state(440);
 let previewRefreshKey = $state(1);
@@ -76,6 +83,7 @@ let errorBanner = $state<string | null>(null);
 let toasts = $state<ToastMessage[]>([]);
 
 let createModalOpen = $state(false);
+let createParentItem = $state<StudioItemSummary | null>(null);
 let deleteTarget = $state<StudioItemSummary | null>(null);
 let deleting = $state(false);
 let deleteError = $state<string | null>(null);
@@ -105,6 +113,36 @@ const pageTitleValue = $derived(
 );
 
 const saveShortcutLabel = $derived(isMac ? "⌘S" : "Ctrl+S");
+
+const deleteDescendantCount = $derived.by(() => {
+	const target = deleteTarget;
+	if (!target) {
+		return 0;
+	}
+	const prefix = `${target.slug}/`;
+	return items.filter((entry) => entry.slug.startsWith(prefix)).length;
+});
+
+function clampSidebarWidth(value: number): number {
+	const maxWidth =
+		typeof window === "undefined"
+			? MAX_SIDEBAR_WIDTH
+			: Math.max(
+					MIN_SIDEBAR_WIDTH,
+					Math.min(MAX_SIDEBAR_WIDTH, Math.floor(window.innerWidth * 0.45)),
+				);
+	return Math.round(Math.min(maxWidth, Math.max(MIN_SIDEBAR_WIDTH, value)));
+}
+
+function handleSidebarWidthChange(nextWidth: number) {
+	const clamped = clampSidebarWidth(nextWidth);
+	sidebarWidth = clamped;
+	try {
+		window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(clamped));
+	} catch {
+		// Ignore storage restrictions in private browsing modes.
+	}
+}
 
 function cloneFrontmatter(
 	source: Record<string, unknown>,
@@ -145,6 +183,7 @@ function toSummary(detail: StudioItemDetail): StudioItemSummary {
 	if (detail.status !== undefined) summary.status = detail.status;
 	if (detail.featured !== undefined) summary.featured = detail.featured;
 	if (detail.group !== undefined) summary.group = detail.group;
+	if (detail.parentId !== undefined) summary.parentId = detail.parentId;
 	return summary;
 }
 
@@ -379,18 +418,305 @@ async function handleImageUpload(file: File): Promise<MediaUploadResult> {
 	}
 }
 
+function handleOpenCreateRoot() {
+	createParentItem = null;
+	createModalOpen = true;
+}
+
+function handleOpenCreateSubpage(parent: StudioItemSummary) {
+	createParentItem = parent;
+	createModalOpen = true;
+}
+
 function handleItemCreated(created: StudioItemDetail) {
+	const createdUnderParent = createParentItem;
 	createModalOpen = false;
+	createParentItem = null;
 	const summary = toSummary(created);
-	items = sortItemSummaries([
-		summary,
-		...items.filter((entry) => entry.id !== summary.id),
-	]);
+	const updatedExisting = items
+		.filter((entry) => entry.id !== summary.id)
+		.map((entry) =>
+			createdUnderParent &&
+			entry.id === createdUnderParent.id &&
+			!entry.isBundle
+				? { ...entry, isBundle: true }
+				: entry,
+		);
+	items = sortItemSummaries([summary, ...updatedExisting]);
 	applyLoadedItem(created);
 	lastContentMutationAt = Date.now();
 	previewRefreshKey += 1;
 	schedulePreviewRefresh(400);
 	showToast(`Created "${created.title}"`, "success");
+
+	// When creating a sub-page (especially under a single-file parent promoted to a bundle),
+	// refresh collection items so parent metadata (isBundle, filePath, parentId) stays exact.
+	if (createdUnderParent) {
+		const collectionName = created.collection;
+		void fetchItems(collectionName)
+			.then((fresh) => {
+				if (activeCollection === collectionName) {
+					items = fresh;
+				}
+			})
+			.catch(() => {
+				// Ignore transient refresh failure; local optimistic state is already applied.
+			});
+	}
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+	try {
+		if (
+			navigator.clipboard &&
+			typeof navigator.clipboard.writeText === "function"
+		) {
+			await navigator.clipboard.writeText(text);
+			return true;
+		}
+	} catch {
+		// Fall through to execCommand fallback.
+	}
+	try {
+		const textarea = document.createElement("textarea");
+		textarea.value = text;
+		textarea.setAttribute("readonly", "");
+		textarea.style.position = "fixed";
+		textarea.style.opacity = "0";
+		textarea.style.pointerEvents = "none";
+		document.body.appendChild(textarea);
+		textarea.select();
+		const ok = document.execCommand("copy");
+		document.body.removeChild(textarea);
+		return ok;
+	} catch {
+		return false;
+	}
+}
+
+function handleCopyLink(item: StudioItemSummary) {
+	const absoluteUrl = new URL(
+		item.previewUrl,
+		window.location.origin,
+	).toString();
+	void copyTextToClipboard(absoluteUrl).then((ok) => {
+		if (ok) {
+			showToast("Copied link", "info");
+		} else {
+			showToast("Failed to copy link", "error");
+		}
+	});
+}
+
+function handleCopyPath(item: StudioItemSummary) {
+	void copyTextToClipboard(item.filePath).then((ok) => {
+		if (ok) {
+			showToast("Copied path", "info");
+		} else {
+			showToast("Failed to copy path", "error");
+		}
+	});
+}
+
+async function handleRenameItem(item: StudioItemSummary, nextTitle: string) {
+	const trimmed = nextTitle.trim();
+	if (trimmed.length === 0 || trimmed === item.title) {
+		return;
+	}
+	errorBanner = null;
+	lastContentMutationAt = Date.now();
+
+	const isActive =
+		activeItem !== null &&
+		activeItem.collection === item.collection &&
+		activeItem.id === item.id;
+
+	try {
+		let updated: StudioItemDetail;
+		if (isActive && !isDirty) {
+			const nextFrontmatter = {
+				...cloneFrontmatter(draftFrontmatter),
+				title: trimmed,
+			};
+			updated = await updateItem({
+				collection: item.collection,
+				id: item.id,
+				frontmatter: nextFrontmatter,
+				body: draftBody,
+			});
+			applyLoadedItem(updated);
+		} else {
+			const detail = await fetchItem(item.collection, item.id);
+			const nextFrontmatter = {
+				...cloneFrontmatter(detail.frontmatter),
+				title: trimmed,
+			};
+			updated = await updateItem({
+				collection: item.collection,
+				id: item.id,
+				frontmatter: nextFrontmatter,
+				body: detail.body,
+			});
+			if (isActive && activeItem) {
+				activeItem = {
+					...activeItem,
+					title: updated.title,
+					frontmatter: cloneFrontmatter(updated.frontmatter),
+				};
+				draftFrontmatter = {
+					...draftFrontmatter,
+					title: trimmed,
+				};
+				savedSnapshot = serializeDraftState(updated.frontmatter, updated.body);
+			}
+		}
+
+		const summary = toSummary(updated);
+		items = sortItemSummaries(
+			items.map((entry) => (entry.id === summary.id ? summary : entry)),
+		);
+		lastContentMutationAt = Date.now();
+		if (isActive) {
+			previewRefreshKey += 1;
+		}
+		showToast("Renamed", "success");
+	} catch (error) {
+		const msg = formatError(error, "Failed to rename item.");
+		errorBanner = msg;
+		showToast("Rename failed", "error");
+	}
+}
+
+async function handleToggleDraftItem(item: StudioItemSummary) {
+	const nextDraft = !item.draft;
+	errorBanner = null;
+	lastContentMutationAt = Date.now();
+
+	const isActive =
+		activeItem !== null &&
+		activeItem.collection === item.collection &&
+		activeItem.id === item.id;
+
+	try {
+		let updated: StudioItemDetail;
+		if (isActive && !isDirty) {
+			const nextFrontmatter = {
+				...cloneFrontmatter(draftFrontmatter),
+				draft: nextDraft,
+			};
+			updated = await updateItem({
+				collection: item.collection,
+				id: item.id,
+				frontmatter: nextFrontmatter,
+				body: draftBody,
+			});
+			applyLoadedItem(updated);
+		} else {
+			const detail = await fetchItem(item.collection, item.id);
+			const nextFrontmatter = {
+				...cloneFrontmatter(detail.frontmatter),
+				draft: nextDraft,
+			};
+			updated = await updateItem({
+				collection: item.collection,
+				id: item.id,
+				frontmatter: nextFrontmatter,
+				body: detail.body,
+			});
+			if (isActive && activeItem) {
+				activeItem = {
+					...activeItem,
+					draft: updated.draft,
+					frontmatter: cloneFrontmatter(updated.frontmatter),
+				};
+				draftFrontmatter = {
+					...draftFrontmatter,
+					draft: nextDraft,
+				};
+				savedSnapshot = serializeDraftState(updated.frontmatter, updated.body);
+			}
+		}
+
+		const summary = toSummary(updated);
+		items = sortItemSummaries(
+			items.map((entry) => (entry.id === summary.id ? summary : entry)),
+		);
+		lastContentMutationAt = Date.now();
+		if (isActive) {
+			previewRefreshKey += 1;
+		}
+		showToast(nextDraft ? "Moved to Draft" : "Published", "success");
+	} catch (error) {
+		const msg = formatError(error, "Failed to update draft status.");
+		errorBanner = msg;
+		showToast("Update failed", "error");
+	}
+}
+
+function pickUniqueDuplicateLeafSlug(
+	source: StudioItemDetail,
+	existingItems: readonly StudioItemSummary[],
+): string {
+	const existingSlugs = new Set(existingItems.map((entry) => entry.slug));
+	const leaf = source.slug.split("/").pop() ?? source.slug;
+	const parentPrefix = source.parentId
+		? `${source.parentId}/`
+		: source.slug.includes("/")
+			? `${source.slug.slice(0, source.slug.lastIndexOf("/"))}/`
+			: "";
+
+	let candidateLeaf = `${leaf}-copy`;
+	let counter = 2;
+	while (existingSlugs.has(`${parentPrefix}${candidateLeaf}`)) {
+		candidateLeaf = `${leaf}-copy-${counter}`;
+		counter += 1;
+	}
+	return candidateLeaf;
+}
+
+async function handleDuplicateItem(item: StudioItemSummary) {
+	errorBanner = null;
+	lastContentMutationAt = Date.now();
+
+	try {
+		const detail = await fetchItem(item.collection, item.id);
+		const candidateLeaf = pickUniqueDuplicateLeafSlug(detail, items);
+		const createSlug = detail.parentId
+			? candidateLeaf
+			: detail.slug.includes("/")
+				? `${detail.slug.slice(0, detail.slug.lastIndexOf("/"))}/${candidateLeaf}`
+				: candidateLeaf;
+		const copyTitle = `${detail.title || detail.slug} (Copy)`;
+		const clonedFrontmatter = cloneFrontmatter(detail.frontmatter);
+		clonedFrontmatter.title = copyTitle;
+		clonedFrontmatter.draft = true;
+
+		const created = await createItem({
+			collection: detail.collection,
+			slug: createSlug,
+			...(detail.parentId ? { parentId: detail.parentId } : {}),
+			...(detail.isBundle ? { copyMediaFromId: detail.id } : {}),
+			title: copyTitle,
+			frontmatter: clonedFrontmatter,
+			body: detail.body,
+			createStyle: detail.isBundle ? "bundle" : "file",
+		});
+
+		const summary = toSummary(created);
+		items = sortItemSummaries([
+			summary,
+			...items.filter((entry) => entry.id !== summary.id),
+		]);
+		applyLoadedItem(created);
+		lastContentMutationAt = Date.now();
+		previewRefreshKey += 1;
+		schedulePreviewRefresh(400);
+		showToast("Duplicated", "success");
+	} catch (error) {
+		const msg = formatError(error, "Failed to duplicate item.");
+		errorBanner = msg;
+		showToast("Duplicate failed", "error");
+	}
 }
 
 function handleOpenDeleteModal(item: StudioItemSummary) {
@@ -409,12 +735,18 @@ async function handleConfirmDelete(deleteMediaFlag: boolean) {
 	try {
 		await deleteItem(target.collection, target.id, deleteMediaFlag);
 		const prevIndex = items.findIndex((entry) => entry.id === target.id);
-		const remaining = items.filter((entry) => entry.id !== target.id);
+		const descendantPrefix = `${target.slug}/`;
+		const isRemoved = (entry: { id: string; slug: string }) =>
+			entry.id === target.id ||
+			(target.isBundle && entry.slug.startsWith(descendantPrefix));
+
+		const remaining = items.filter((entry) => !isRemoved(entry));
 		items = remaining;
 
 		const deletedWasActive =
-			activeItem?.collection === target.collection &&
-			activeItem?.id === target.id;
+			activeItem !== null &&
+			activeItem.collection === target.collection &&
+			isRemoved(activeItem);
 		deleteTarget = null;
 		showToast(`Deleted "${target.title || target.slug}"`, "info");
 
@@ -452,6 +784,18 @@ onMount(() => {
 		document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 	theme = detectedTheme;
 	isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+	try {
+		const storedWidth = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+		if (storedWidth !== null) {
+			const parsed = Number.parseInt(storedWidth, 10);
+			if (Number.isFinite(parsed)) {
+				sidebarWidth = clampSidebarWidth(parsed);
+			}
+		}
+	} catch {
+		// Ignore storage restrictions in private browsing modes.
+	}
 
 	const handleGlobalKeydown = (event: KeyboardEvent) => {
 		if (
@@ -530,12 +874,18 @@ onMount(() => {
 			{activeCollection}
 			{items}
 			selectedItemId={activeItem?.id ?? null}
+			width={sidebarWidth}
 			loading={bootstrapping || loadingItems}
+			onwidthchange={handleSidebarWidthChange}
 			onselectcollection={requestSelectCollection}
 			onselectitem={requestSelectItem}
-			oncreate={() => {
-				createModalOpen = true;
-			}}
+			oncreate={handleOpenCreateRoot}
+			onaddsubpage={handleOpenCreateSubpage}
+			onrename={handleRenameItem}
+			onduplicate={handleDuplicateItem}
+			ontoggledraft={handleToggleDraftItem}
+			oncopylink={handleCopyLink}
+			oncopypath={handleCopyPath}
 			ondelete={handleOpenDeleteModal}
 		/>
 	{/if}
@@ -735,9 +1085,7 @@ onMount(() => {
 						<button
 							type="button"
 							class="st-empty-create-btn"
-							onclick={() => {
-								createModalOpen = true;
-							}}
+							onclick={handleOpenCreateRoot}
 						>
 							+ New {activeCollectionObj.label}
 						</button>
@@ -765,8 +1113,10 @@ onMount(() => {
 <CreateItemModal
 	open={createModalOpen}
 	collection={activeCollectionObj}
+	parentItem={createParentItem}
 	onclose={() => {
 		createModalOpen = false;
+		createParentItem = null;
 	}}
 	oncreated={handleItemCreated}
 />
@@ -774,6 +1124,7 @@ onMount(() => {
 <ConfirmDeleteModal
 	open={deleteTarget !== null}
 	item={deleteTarget}
+	descendantCount={deleteDescendantCount}
 	submitting={deleting}
 	error={deleteError}
 	onclose={() => {

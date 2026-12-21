@@ -289,6 +289,133 @@ try {
 	);
 	assert(true, "Desktop preview restores full-width iframe");
 
+	// 3b. Sidebar resize drag, 210px minimum width enforcement, reload persistence, and dblclick reset.
+	await page.waitForSelector('[data-testid="studio-sidebar-resizer"]', { timeout: 5_000 });
+	const resizerMeta = await page.evaluate(() => {
+		const el = document.querySelector('[data-testid="studio-sidebar-resizer"]');
+		const sidebar = document.querySelector(".st-sidebar");
+		const rect = el ? el.getBoundingClientRect() : null;
+		return {
+			minAttr: el?.getAttribute("aria-valuemin"),
+			initialWidth: Math.round(sidebar ? sidebar.getBoundingClientRect().width : 0),
+			x: rect ? rect.left + rect.width / 2 : 0,
+			y: rect ? rect.top + rect.height / 2 : 0,
+		};
+	});
+	assert(
+		resizerMeta.minAttr === "210" && resizerMeta.initialWidth >= 210,
+		"Sidebar resizer renders with aria-valuemin=210 (initial " + resizerMeta.initialWidth + "px)",
+	);
+
+	// Drag far left to verify 210px minimum clamp and zero horizontal overflow at 210px.
+	await page.cdp("Input.dispatchMouseEvent", {
+		type: "mousePressed",
+		x: resizerMeta.x,
+		y: resizerMeta.y,
+		button: "left",
+		clickCount: 1,
+	});
+	await page.cdp("Input.dispatchMouseEvent", {
+		type: "mouseMoved",
+		x: 40,
+		y: resizerMeta.y,
+		buttons: 1,
+	});
+	await page.cdp("Input.dispatchMouseEvent", {
+		type: "mouseReleased",
+		x: 40,
+		y: resizerMeta.y,
+		button: "left",
+		clickCount: 1,
+	});
+	await page.waitForFunction(
+		() => {
+			const sidebar = document.querySelector(".st-sidebar");
+			return !!sidebar && Math.round(sidebar.getBoundingClientRect().width) === 210;
+		},
+		undefined,
+		{ timeout: 5_000 },
+	);
+	const minWidthCheck = await page.evaluate(() => {
+		const sidebar = document.querySelector(".st-sidebar");
+		const docOverflow = document.documentElement.scrollWidth - window.innerWidth;
+		const sidebarOverflow = sidebar ? sidebar.scrollWidth - sidebar.clientWidth : 999;
+		return {
+			width: Math.round(sidebar ? sidebar.getBoundingClientRect().width : 0),
+			stored: window.localStorage.getItem("arkiri-studio-sidebar-width"),
+			docOverflow,
+			sidebarOverflow,
+		};
+	});
+	assert(
+		minWidthCheck.width === 210 &&
+			minWidthCheck.stored === "210" &&
+			minWidthCheck.sidebarOverflow <= 1 &&
+			minWidthCheck.docOverflow <= 1,
+		"Sidebar clamps cleanly to 210px minimum width with zero overflow (" + JSON.stringify(minWidthCheck) + ")",
+	);
+
+	// Drag right to ~340px and verify persistence across reload.
+	const minResizerPos = await page.evaluate(() => {
+		const rect = document.querySelector('[data-testid="studio-sidebar-resizer"]').getBoundingClientRect();
+		return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+	});
+	await page.cdp("Input.dispatchMouseEvent", {
+		type: "mousePressed",
+		x: minResizerPos.x,
+		y: minResizerPos.y,
+		button: "left",
+		clickCount: 1,
+	});
+	await page.cdp("Input.dispatchMouseEvent", {
+		type: "mouseMoved",
+		x: minResizerPos.x + 130,
+		y: minResizerPos.y,
+		buttons: 1,
+	});
+	await page.cdp("Input.dispatchMouseEvent", {
+		type: "mouseReleased",
+		x: minResizerPos.x + 130,
+		y: minResizerPos.y,
+		button: "left",
+		clickCount: 1,
+	});
+	await page.waitForFunction(
+		() => {
+			const sidebar = document.querySelector(".st-sidebar");
+			return !!sidebar && Math.round(sidebar.getBoundingClientRect().width) >= 320;
+		},
+		undefined,
+		{ timeout: 5_000 },
+	);
+	const widenedWidth = await page.evaluate(() =>
+		Math.round(document.querySelector(".st-sidebar").getBoundingClientRect().width),
+	);
+	await page.reload();
+	await page.waitForSelector('[data-testid="studio-editor"]', { timeout: 15_000 });
+	const persistedWidth = await page.evaluate(() =>
+		Math.round(document.querySelector(".st-sidebar").getBoundingClientRect().width),
+	);
+	assert(
+		Math.abs(persistedWidth - widenedWidth) <= 2,
+		"Resized sidebar width (" + persistedWidth + "px) persisted across page reload",
+	);
+
+	// Double-click resizer to reset back to default 260px.
+	await page.evaluate(() => {
+		const resizer = document.querySelector('[data-testid="studio-sidebar-resizer"]');
+		resizer?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+	});
+	await page.waitForFunction(
+		() => {
+			const sidebar = document.querySelector(".st-sidebar");
+			return !!sidebar && Math.round(sidebar.getBoundingClientRect().width) === 260;
+		},
+		undefined,
+		{ timeout: 5_000 },
+	);
+	assert(true, "Double-clicking sidebar resizer resets width to default 260px");
+
 	// 4. Create temporary post via + New modal and verify slug auto-suggestion.
 	await page.click('[data-testid="studio-new-btn"]');
 	await page.waitForSelector('[data-testid="studio-create-modal"]', { timeout: 5_000 });
@@ -613,30 +740,301 @@ try {
 	assert(true, "Right preview iframe rendered real Astro /posts/" + CONFIG.testSlug + "/ with title, NOTE admonition, and loaded WebP image");
 	assert(true, "Right preview iframe rendered saved <details> toggle, strikethrough <del>, and footnote cleanly");
 
-	// 8. Delete the temporary post via modal and verify clean removal + zero ImageNotFound crash.
-	await page.click('[data-testid="studio-delete-' + CONFIG.testSlug + '"]');
-	await page.waitForSelector('[data-testid="studio-delete-modal"]', { timeout: 5_000 });
-	await page.click('[data-testid="studio-confirm-delete"]');
+	// 8. Verify Notion sidebar row actions (no direct delete button), sub-page tree creation, and live nested preview.
+	const rowActionsCheck = await page.evaluate((slug) => ({
+		hasDirectDelete: !!document.querySelector('[data-testid="studio-delete-' + slug + '"]'),
+		hasMoreBtn: !!document.querySelector('[data-testid="studio-more-' + slug + '"]'),
+		hasAddSubpageBtn: !!document.querySelector('[data-testid="studio-add-subpage-' + slug + '"]'),
+	}), CONFIG.testSlug);
+	assert(
+		!rowActionsCheck.hasDirectDelete && rowActionsCheck.hasMoreBtn && rowActionsCheck.hasAddSubpageBtn,
+		"Sidebar row replaces direct delete with Notion '...' and '+' quick action buttons",
+	);
+
+	// Create a nested sub-page via the row '+' button.
+	const subSlug = CONFIG.testSlug + "/sub-note";
+	await page.click('[data-testid="studio-add-subpage-' + CONFIG.testSlug + '"]');
+	await page.waitForSelector('[data-testid="studio-create-modal"]', { timeout: 5_000 });
+	const subModalHeader = await page.evaluate(() => ({
+		title: document.querySelector("#st-create-modal-title")?.textContent?.trim() || "",
+		subtitle: document.querySelector(".st-modal-subtitle")?.textContent?.trim() || "",
+	}));
+	assert(
+		subModalHeader.title === "New sub-page" && subModalHeader.subtitle.includes(CONFIG.testSlug),
+		"Clicking row '+' opens New sub-page modal scoped to parent slug",
+	);
+
+	await page.fill('[data-testid="studio-create-title"]', "E2E Nested Subpage");
+	await page.fill('[data-testid="studio-create-slug"]', "sub-note");
+	await page.click('[data-testid="studio-create-submit"]');
 	await page.waitForFunction(
-		(slug) => !document.querySelector('[data-testid="studio-item-' + slug + '"]'),
+		(childId) => !!document.querySelector('[data-testid="studio-item-' + childId + '"]'),
+		subSlug,
+		{ timeout: 10_000 },
+	);
+
+	const treeDepthCheck = await page.evaluate(
+		({ parentId, childId }) => {
+			const childBtn = document.querySelector('[data-testid="studio-item-' + childId + '"]');
+			const childRow = childBtn?.closest(".st-doc-row");
+			const toggleBtn = document.querySelector('[data-testid="studio-tree-toggle-' + parentId + '"]');
+			return {
+				childDepth: childRow?.getAttribute("data-depth"),
+				hasToggle: !!toggleBtn,
+				expanded: toggleBtn?.getAttribute("aria-expanded"),
+			};
+		},
+		{ parentId: CONFIG.testSlug, childId: subSlug },
+	);
+	assert(
+		treeDepthCheck.childDepth === "1" && treeDepthCheck.hasToggle && treeDepthCheck.expanded === "true",
+		"Nested sub-page renders indented under parent with expanded chevron toggle",
+	);
+
+	const subFilePath = path.join(
+		CONFIG.repoRoot,
+		"src",
+		"content",
+		"posts",
+		CONFIG.testSlug,
+		"sub-note",
+		"index.md",
+	);
+	const subDiskMarkdown = await fs.readFile(subFilePath, "utf8");
+	assert(
+		subDiskMarkdown.includes("E2E Nested Subpage"),
+		"Nested sub-page file exists on disk at src/content/posts/" + subSlug + "/index.md",
+	);
+
+	// Verify real Astro live preview renders nested /posts/<parent>/<child>/ with HTTP 200.
+	const subPreviewRes = await fetch(CONFIG.baseUrl + "/posts/" + subSlug + "/");
+	assert(
+		subPreviewRes.status === 200,
+		"Astro dev server serves nested sub-page /posts/" + subSlug + "/ with HTTP 200",
+	);
+	await page.waitForFunction(
+		(childId) => {
+			const iframe = document.querySelector('[data-testid="studio-preview-iframe"]');
+			if (!iframe || !iframe.contentDocument || !iframe.contentWindow) return false;
+			return (
+				iframe.contentWindow.location.pathname === "/posts/" + childId + "/" &&
+				Boolean(iframe.contentDocument.body?.textContent?.includes("E2E Nested Subpage"))
+			);
+		},
+		subSlug,
+		{ timeout: 20_000 },
+	);
+	assert(true, "Live preview iframe renders nested sub-page /posts/" + subSlug + "/");
+
+	// Test chevron collapse & expand on parent tree node.
+	await page.click('[data-testid="studio-tree-toggle-' + CONFIG.testSlug + '"]');
+	await page.waitForFunction(
+		(childId) => !document.querySelector('[data-testid="studio-item-' + childId + '"]'),
+		subSlug,
+		{ timeout: 5_000 },
+	);
+	await page.click('[data-testid="studio-tree-toggle-' + CONFIG.testSlug + '"]');
+	await page.waitForFunction(
+		(childId) => !!document.querySelector('[data-testid="studio-item-' + childId + '"]'),
+		subSlug,
+		{ timeout: 5_000 },
+	);
+	assert(true, "Tree chevron toggle collapses and expands nested sub-page cleanly");
+
+	// 8b. Open Notion '...' secondary menu and test Copy link, Rename, Toggle Draft/Publish, and Duplicate.
+	await page.click('[data-testid="studio-more-' + CONFIG.testSlug + '"]');
+	await page.waitForSelector('[data-testid="studio-item-menu"]', { timeout: 5_000 });
+	const menuBoundsCheck = await page.evaluate(() => {
+		const menu = document.querySelector('[data-testid="studio-item-menu"]');
+		if (!menu) return null;
+		const rect = menu.getBoundingClientRect();
+		return {
+			inViewport:
+				rect.left >= 0 &&
+				rect.top >= 0 &&
+				rect.right <= window.innerWidth &&
+				rect.bottom <= window.innerHeight,
+			hasDelete: !!menu.querySelector('[data-testid="studio-menu-delete"]'),
+			hasRename: !!menu.querySelector('[data-testid="studio-menu-rename"]'),
+			hasDuplicate: !!menu.querySelector('[data-testid="studio-menu-duplicate"]'),
+			hasToggleDraft: !!menu.querySelector('[data-testid="studio-menu-toggle-draft"]'),
+			hasCopyLink: !!menu.querySelector('[data-testid="studio-menu-copy-link"]'),
+			hasCopyPath: !!menu.querySelector('[data-testid="studio-menu-copy-path"]'),
+			hasOpenTab: !!menu.querySelector('[data-testid="studio-menu-open-tab"]'),
+		};
+	});
+	assert(
+		Boolean(
+			menuBoundsCheck?.inViewport &&
+				menuBoundsCheck.hasDelete &&
+				menuBoundsCheck.hasRename &&
+				menuBoundsCheck.hasDuplicate &&
+				menuBoundsCheck.hasToggleDraft &&
+				menuBoundsCheck.hasCopyLink &&
+				menuBoundsCheck.hasCopyPath &&
+				menuBoundsCheck.hasOpenTab,
+		),
+		"Notion '...' secondary menu renders unclipped inside viewport with all expected actions",
+	);
+
+	// Copy link.
+	await page.click('[data-testid="studio-menu-copy-link"]');
+	await page.waitForFunction(
+		() =>
+			!document.querySelector('[data-testid="studio-item-menu"]') &&
+			[...document.querySelectorAll('[data-testid="studio-toast"]')].some((el) =>
+				el.textContent?.includes("Copied link"),
+			),
+		undefined,
+		{ timeout: 5_000 },
+	);
+	assert(true, "Secondary menu 'Copy link' copies preview URL and shows toast");
+
+	// Rename via inline Notion rename popover.
+	await page.click('[data-testid="studio-more-' + CONFIG.testSlug + '"]');
+	await page.waitForSelector('[data-testid="studio-menu-rename"]', { timeout: 5_000 });
+	await page.click('[data-testid="studio-menu-rename"]');
+	await page.waitForSelector('[data-testid="studio-rename-input"]', { timeout: 5_000 });
+	await page.fill('[data-testid="studio-rename-input"]', "E2E Renamed Parent Post");
+	await page.press('[data-testid="studio-rename-input"]', "Enter");
+	await page.waitForFunction(
+		(slug) => {
+			const row = document.querySelector('[data-testid="studio-item-' + slug + '"]');
+			return !!row && row.textContent?.includes("E2E Renamed Parent Post");
+		},
+		CONFIG.testSlug,
+		{ timeout: 10_000 },
+	);
+	const renamedDisk = await fs.readFile(postFilePath, "utf8");
+	assert(
+		renamedDisk.includes("E2E Renamed Parent Post"),
+		"Secondary menu 'Rename' updates sidebar title and Markdown frontmatter on disk",
+	);
+
+	// Toggle Draft / Publish via secondary menu.
+	await page.click('[data-testid="studio-more-' + CONFIG.testSlug + '"]');
+	await page.waitForSelector('[data-testid="studio-menu-toggle-draft"]', { timeout: 5_000 });
+	await page.click('[data-testid="studio-menu-toggle-draft"]');
+	await page.waitForFunction(
+		(slug) => {
+			const row = document.querySelector('[data-testid="studio-item-' + slug + '"]');
+			return !!row?.querySelector(".st-draft-dot");
+		},
+		CONFIG.testSlug,
+		{ timeout: 10_000 },
+	);
+	const draftToggledDisk = await fs.readFile(postFilePath, "utf8");
+	assert(
+		/^draft:\\s*true$/m.test(draftToggledDisk),
+		"Secondary menu 'Move to Draft' flips draft: true on disk and updates sidebar badge",
+	);
+
+	// Toggle back to Published.
+	await page.click('[data-testid="studio-more-' + CONFIG.testSlug + '"]');
+	await page.waitForSelector('[data-testid="studio-menu-toggle-draft"]', { timeout: 5_000 });
+	const publishBtnLabel = await page.evaluate(
+		() => document.querySelector('[data-testid="studio-menu-toggle-draft"]')?.textContent?.trim() || "",
+	);
+	assert(publishBtnLabel === "Publish", "Secondary menu switches label to 'Publish' for draft items");
+	await page.click('[data-testid="studio-menu-toggle-draft"]');
+	await page.waitForFunction(
+		(slug) => {
+			const row = document.querySelector('[data-testid="studio-item-' + slug + '"]');
+			return !!row && !row.querySelector(".st-draft-dot");
+		},
 		CONFIG.testSlug,
 		{ timeout: 10_000 },
 	);
 
-	let existsAfterDelete = true;
+	// Duplicate via secondary menu.
+	const duplicateSlug = CONFIG.testSlug + "-copy";
+	await page.click('[data-testid="studio-more-' + CONFIG.testSlug + '"]');
+	await page.waitForSelector('[data-testid="studio-menu-duplicate"]', { timeout: 5_000 });
+	await page.click('[data-testid="studio-menu-duplicate"]');
+	await page.waitForFunction(
+		(dupSlug) => {
+			const row = document.querySelector('[data-testid="studio-item-' + dupSlug + '"]');
+			const titleInput = document.querySelector('[data-testid="studio-prop-title"]');
+			return !!row && Boolean(titleInput?.value?.includes("(Copy)"));
+		},
+		duplicateSlug,
+		{ timeout: 10_000 },
+	);
+	const dupFilePath = path.join(CONFIG.repoRoot, "src", "content", "posts", duplicateSlug, "index.md");
+	const dupDiskMarkdown = await fs.readFile(dupFilePath, "utf8");
+	assert(
+		dupDiskMarkdown.includes("E2E Renamed Parent Post (Copy)") && /^draft:\\s*true$/m.test(dupDiskMarkdown),
+		"Secondary menu 'Duplicate' creates draft sibling copy on disk and selects it",
+	);
+
+	// 9. Delete duplicate and cascade-delete parent (+ sub-page) via '...' -> Delete and verify clean removal.
+	await page.click('[data-testid="studio-more-' + duplicateSlug + '"]');
+	await page.waitForSelector('[data-testid="studio-menu-delete"]', { timeout: 5_000 });
+	await page.click('[data-testid="studio-menu-delete"]');
+	await page.waitForSelector('[data-testid="studio-delete-modal"]', { timeout: 5_000 });
+	await page.click('[data-testid="studio-confirm-delete"]');
+	await page.waitForFunction(
+		(dupSlug) => !document.querySelector('[data-testid="studio-item-' + dupSlug + '"]'),
+		duplicateSlug,
+		{ timeout: 10_000 },
+	);
+
+	// Now delete the parent via '...' -> Delete and verify descendant warning + cascade removal.
+	await page.click('[data-testid="studio-item-' + CONFIG.testSlug + '"]');
+	await page.waitForFunction(
+		(slug) => document.querySelector('[data-testid="studio-item-' + slug + '"]')?.getAttribute("aria-current") === "true",
+		CONFIG.testSlug,
+		{ timeout: 5_000 },
+	);
+	await page.click('[data-testid="studio-more-' + CONFIG.testSlug + '"]');
+	await page.waitForSelector('[data-testid="studio-menu-delete"]', { timeout: 5_000 });
+	await page.click('[data-testid="studio-menu-delete"]');
+	await page.waitForSelector('[data-testid="studio-delete-modal"]', { timeout: 5_000 });
+	const descendantWarningText = await page.evaluate(
+		() => document.querySelector('[data-testid="studio-delete-descendants-warning"]')?.textContent?.trim() || "",
+	);
+	assert(
+		descendantWarningText.includes("1") && descendantWarningText.includes("sub-page"),
+		"Delete modal warns about cascade-deleting nested sub-page (" + descendantWarningText + ")",
+	);
+	await page.click('[data-testid="studio-confirm-delete"]');
+	await page.waitForFunction(
+		({ parentId, childId }) =>
+			!document.querySelector('[data-testid="studio-item-' + parentId + '"]') &&
+			!document.querySelector('[data-testid="studio-item-' + childId + '"]'),
+		{ parentId: CONFIG.testSlug, childId: subSlug },
+		{ timeout: 10_000 },
+	);
+
+	let parentExistsAfterDelete = true;
 	try {
 		await fs.access(postFilePath);
 	} catch {
-		existsAfterDelete = false;
+		parentExistsAfterDelete = false;
 	}
-	assert(!existsAfterDelete, "Deleted post removed from sidebar and disk");
+	let subExistsAfterDelete = true;
+	try {
+		await fs.access(subFilePath);
+	} catch {
+		subExistsAfterDelete = false;
+	}
+	let dupExistsAfterDelete = true;
+	try {
+		await fs.access(dupFilePath);
+	} catch {
+		dupExistsAfterDelete = false;
+	}
+	assert(
+		!parentExistsAfterDelete && !subExistsAfterDelete && !dupExistsAfterDelete,
+		"Cascade delete removed parent, sub-page, and duplicate completely from sidebar and disk",
+	);
 
 	await page.waitForFunction(
 		(deletedSlug) => {
 			const iframe = document.querySelector('[data-testid="studio-preview-iframe"]');
 			if (!iframe || !iframe.contentDocument || !iframe.contentWindow) return false;
 			const pathname = iframe.contentWindow.location.pathname;
-			if (!pathname.startsWith("/posts/") || pathname === "/posts/" + deletedSlug + "/") return false;
+			if (!pathname.startsWith("/posts/") || pathname.startsWith("/posts/" + deletedSlug)) return false;
 			const bodyText = iframe.contentDocument.body?.textContent || "";
 			return (
 				iframe.contentDocument.readyState === "complete" &&
@@ -713,24 +1111,26 @@ async function main() {
 		await runEgoBrowserScript(script);
 	} finally {
 		// Defensive cleanup so no temporary test post/media or server is ever left behind.
-		if (baseUrl) {
-			await fetch(
-				`${baseUrl}/_studio/api/item?collection=posts&id=${encodeURIComponent(testSlug)}&deleteMedia=true`,
-				{ method: "DELETE" },
-			).catch(() => {});
+		for (const cleanupSlug of [testSlug, `${testSlug}-copy`]) {
+			if (baseUrl) {
+				await fetch(
+					`${baseUrl}/_studio/api/item?collection=posts&id=${encodeURIComponent(cleanupSlug)}&deleteMedia=true`,
+					{ method: "DELETE" },
+				).catch(() => {});
+			}
+			await fs
+				.rm(path.join(REPO_ROOT, "src", "content", "posts", cleanupSlug), {
+					recursive: true,
+					force: true,
+				})
+				.catch(() => {});
+			await fs
+				.rm(path.join(REPO_ROOT, "public", "media", "posts", cleanupSlug), {
+					recursive: true,
+					force: true,
+				})
+				.catch(() => {});
 		}
-		await fs
-			.rm(path.join(REPO_ROOT, "src", "content", "posts", testSlug), {
-				recursive: true,
-				force: true,
-			})
-			.catch(() => {});
-		await fs
-			.rm(path.join(REPO_ROOT, "public", "media", "posts", testSlug), {
-				recursive: true,
-				force: true,
-			})
-			.catch(() => {});
 		await fs.rm(tempPngPath, { force: true }).catch(() => {});
 		if (devServer) {
 			await stopProcess(devServer.child);

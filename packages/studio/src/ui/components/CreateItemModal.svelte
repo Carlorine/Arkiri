@@ -1,6 +1,10 @@
 <script lang="ts">
 import { tick } from "svelte";
-import type { CreateStyle, StudioItemDetail } from "../../types.ts";
+import type {
+	CreateStyle,
+	StudioItemDetail,
+	StudioItemSummary,
+} from "../../types.ts";
 import {
 	createItem,
 	StudioApiClientError,
@@ -13,11 +17,18 @@ type SerializedCollection = StudioConfigResponse["collections"][number];
 interface Props {
 	open: boolean;
 	collection: SerializedCollection | null;
+	parentItem?: StudioItemSummary | null;
 	onclose: () => void;
 	oncreated: (item: StudioItemDetail) => void;
 }
 
-const { open, collection, onclose, oncreated }: Props = $props();
+const {
+	open,
+	collection,
+	parentItem = null,
+	onclose,
+	oncreated,
+}: Props = $props();
 
 const STRICT_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -46,9 +57,12 @@ const pathPreview = $derived.by(() => {
 		return "";
 	}
 	const displaySlug = slug.trim() || "your-slug";
+	const baseDir = parentItem
+		? `${collection.dir}/${parentItem.slug}`
+		: collection.dir;
 	return createStyle === "bundle"
-		? `${collection.dir}/${displaySlug}/index.md`
-		: `${collection.dir}/${displaySlug}.md`;
+		? `${baseDir}/${displaySlug}/index.md`
+		: `${baseDir}/${displaySlug}.md`;
 });
 
 $effect(() => {
@@ -130,6 +144,7 @@ async function handleSubmit(event: SubmitEvent) {
 		const created = await createItem({
 			collection: collection.name,
 			slug: trimmedSlug,
+			...(parentItem ? { parentId: parentItem.id } : {}),
 			title: trimmedTitle,
 			frontmatter,
 			body: "",
@@ -166,10 +181,15 @@ async function handleSubmit(event: SubmitEvent) {
 			<div class="st-modal-header">
 				<div>
 					<h2 id="st-create-modal-title" class="st-modal-title">
-						New {collection.label}
+						{parentItem ? "New sub-page" : `New ${collection.label}`}
 					</h2>
 					<p class="st-modal-subtitle">
-						Create a standard Markdown entry in <code>{collection.dir}</code>.
+						{#if parentItem}
+							Inside <strong>{parentItem.title || parentItem.slug}</strong>
+							(<code>{collection.dir}/{parentItem.slug}</code>).
+						{:else}
+							Create a standard Markdown entry in <code>{collection.dir}</code>.
+						{/if}
 					</p>
 				</div>
 				<button

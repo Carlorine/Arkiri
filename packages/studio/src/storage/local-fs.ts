@@ -20,7 +20,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter.ts";
 
-const STRICT_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const STRICT_SLUG_SEGMENT_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const MEDIA_EXTENSIONS = new Set([
 	".webp",
@@ -63,39 +63,85 @@ async function isFile(targetPath: string): Promise<boolean> {
 	}
 }
 
-function assertStrictSlug(slug: unknown): string {
-	if (typeof slug !== "string" || !STRICT_SLUG_REGEX.test(slug)) {
+function assertStrictLeafSlug(slug: unknown): string {
+	if (typeof slug !== "string" || !STRICT_SLUG_SEGMENT_REGEX.test(slug)) {
 		throw new StudioError(
 			400,
 			"INVALID_SLUG",
-			`Invalid slug "${String(slug)}". Slugs must match ^[a-z0-9]+(?:-[a-z0-9]+)*$.`,
+			`Invalid slug "${String(slug)}". Leaf slugs must match ^[a-z0-9]+(?:-[a-z0-9]+)*$.`,
 		);
 	}
 	return slug;
 }
 
-function assertSafeItemId(id: unknown): string {
-	if (typeof id !== "string") {
-		throw new StudioError(400, "INVALID_SLUG", "Item id must be a string.");
-	}
-	const trimmed = id.trim();
+function parseStrictNestedSlug(
+	value: unknown,
+	label = "slug",
+): { slug: string; segments: string[] } {
 	if (
-		trimmed.length === 0 ||
-		trimmed !== id ||
-		trimmed.includes("\0") ||
-		trimmed.includes("\\") ||
-		trimmed.includes("/") ||
-		trimmed === "." ||
-		trimmed === ".." ||
-		trimmed.includes("..")
+		typeof value !== "string" ||
+		value.length === 0 ||
+		value.includes("\\") ||
+		value.includes("\0") ||
+		value.startsWith("/") ||
+		value.endsWith("/")
 	) {
 		throw new StudioError(
 			400,
 			"INVALID_SLUG",
-			`Invalid item id "${id}". Path separators and traversal segments are not allowed.`,
+			`Invalid ${label} "${String(value)}". Segments must be POSIX "/"-separated and match ^[a-z0-9]+(?:-[a-z0-9]+)*$.`,
 		);
 	}
-	return trimmed;
+
+	const segments = value.split("/");
+	for (const segment of segments) {
+		if (!STRICT_SLUG_SEGMENT_REGEX.test(segment)) {
+			throw new StudioError(
+				400,
+				"INVALID_SLUG",
+				`Invalid ${label} "${value}". Each segment must match ^[a-z0-9]+(?:-[a-z0-9]+)*$.`,
+			);
+		}
+	}
+
+	return { slug: value, segments };
+}
+
+function findNearestParentIdInSet(
+	slug: string,
+	existingSlugs: ReadonlySet<string>,
+): string | undefined {
+	const segments = slug.split("/");
+	for (let i = segments.length - 1; i >= 1; i--) {
+		const candidate = segments.slice(0, i).join("/");
+		if (existingSlugs.has(candidate)) {
+			return candidate;
+		}
+	}
+	return undefined;
+}
+
+async function dirContainsMarkdownFile(dirPath: string): Promise<boolean> {
+	let entries: import("node:fs").Dirent[];
+	try {
+		entries = await fs.readdir(dirPath, { withFileTypes: true });
+	} catch {
+		return false;
+	}
+
+	for (const entry of entries) {
+		if (entry.name.startsWith(".")) {
+			continue;
+		}
+		const fullPath = path.join(dirPath, entry.name);
+		if (entry.isFile() && entry.name.endsWith(".md")) {
+			return true;
+		}
+		if (entry.isDirectory() && (await dirContainsMarkdownFile(fullPath))) {
+			return true;
+		}
+	}
+	return false;
 }
 
 function assertWithinDir(parentDir: string, candidatePath: string): string {
@@ -137,6 +183,7 @@ function buildItemSummary(
 	contentRoot: string,
 	location: ResolvedItemLocation,
 	frontmatter: Record<string, unknown>,
+	parentId?: string,
 ): StudioItemSummary {
 	const title =
 		typeof frontmatter.title === "string" && frontmatter.title.length > 0
@@ -158,6 +205,10 @@ function buildItemSummary(
 		filePath: toPosixRelativePath(contentRoot, location.absPath),
 		previewUrl: config.previewUrl(location.slug),
 	};
+
+	if (parentId !== undefined) {
+		summary.parentId = parentId;
+	}
 
 	if (updated !== undefined) {
 		summary.updated = updated;
@@ -216,12 +267,12 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 		config: StudioCollectionConfig,
 		id: string,
 	): Promise<ResolvedItemLocation> {
-		const safeId = assertSafeItemId(id);
+		const { slug: safeId, segments } = parseStrictNestedSlug(id, "item id");
 		const collectionDir = this.getCollectionDir(config);
 
 		const bundleDir = assertWithinDir(
 			collectionDir,
-			path.join(collectionDir, safeId),
+			path.join(collectionDir, ...segments),
 		);
 		const bundleFile = assertWithinDir(
 			collectionDir,
@@ -236,15 +287,12 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 			};
 		}
 
-		const singleFile = assertWithinDir(
-			collectionDir,
-			path.join(collectionDir, `${safeId}.md`),
-		);
+		const singleFile = assertWithinDir(collectionDir, `${bundleDir}.md`);
 		if (await isFile(singleFile)) {
 			return {
 				slug: safeId,
 				absPath: singleFile,
-				itemDir: collectionDir,
+				itemDir: path.dirname(singleFile),
 				isBundle: false,
 			};
 		}
@@ -254,6 +302,75 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 			"NOT_FOUND",
 			`Item "${safeId}" not found in collection "${config.name}".`,
 		);
+	}
+
+	private async findNearestParentId(
+		config: StudioCollectionConfig,
+		slug: string,
+	): Promise<string | undefined> {
+		const segments = slug.split("/");
+		if (segments.length <= 1) {
+			return undefined;
+		}
+		const collectionDir = this.getCollectionDir(config);
+		for (let i = segments.length - 1; i >= 1; i--) {
+			const ancestorSegments = segments.slice(0, i);
+			const ancestorBase = assertWithinDir(
+				collectionDir,
+				path.join(collectionDir, ...ancestorSegments),
+			);
+			const ancestorBundle = assertWithinDir(
+				collectionDir,
+				path.join(ancestorBase, "index.md"),
+			);
+			const ancestorSingle = assertWithinDir(
+				collectionDir,
+				`${ancestorBase}.md`,
+			);
+			if ((await isFile(ancestorBundle)) || (await isFile(ancestorSingle))) {
+				return ancestorSegments.join("/");
+			}
+		}
+		return undefined;
+	}
+
+	private async promoteSingleFileToBundle(
+		config: StudioCollectionConfig,
+		location: ResolvedItemLocation,
+	): Promise<ResolvedItemLocation> {
+		if (location.isBundle) {
+			return location;
+		}
+		const collectionDir = this.getCollectionDir(config);
+		const parentSegments = location.slug.split("/");
+		const targetBundleDir = assertWithinDir(
+			collectionDir,
+			path.join(collectionDir, ...parentSegments),
+		);
+		const targetBundleFile = assertWithinDir(
+			collectionDir,
+			path.join(targetBundleDir, "index.md"),
+		);
+		if (await pathExists(targetBundleFile)) {
+			throw new StudioError(
+				409,
+				"CONFLICT",
+				`Cannot promote "${location.slug}" because "${location.slug}/index.md" already exists.`,
+			);
+		}
+		await fs.mkdir(targetBundleDir, { recursive: true });
+		try {
+			await fs.rename(location.absPath, targetBundleFile);
+		} catch (error) {
+			await fs.rmdir(targetBundleDir).catch(() => {});
+			throw error;
+		}
+		return {
+			slug: location.slug,
+			absPath: targetBundleFile,
+			itemDir: targetBundleDir,
+			isBundle: true,
+		};
 	}
 
 	private async listMediaInDir(
@@ -293,20 +410,16 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 			const bundleMedia = await this.listMediaInDir(location.itemDir, "./");
 			media.push(...bundleMedia);
 		}
-		const publicMediaDir = path.resolve(
-			this.publicDir,
-			"media",
-			config.name,
-			location.slug,
-		);
 		const publicMediaRoot = path.resolve(this.publicDir, "media");
-		if (publicMediaDir.startsWith(`${publicMediaRoot}${path.sep}`)) {
-			const publicMedia = await this.listMediaInDir(
-				publicMediaDir,
-				`/media/${config.name}/${location.slug}/`,
-			);
-			media.push(...publicMedia);
-		}
+		const publicMediaDir = assertWithinDir(
+			publicMediaRoot,
+			path.join(publicMediaRoot, config.name, ...location.slug.split("/")),
+		);
+		const publicMedia = await this.listMediaInDir(
+			publicMediaDir,
+			`/media/${config.name}/${location.slug}/`,
+		);
+		media.push(...publicMedia);
 		return media;
 	}
 
@@ -314,77 +427,100 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 		const config = this.getCollectionConfig(collection);
 		const collectionDir = this.getCollectionDir(config);
 
-		let entries: import("node:fs").Dirent[];
-		try {
-			entries = await fs.readdir(collectionDir, { withFileTypes: true });
-		} catch (error) {
-			if (isErrnoException(error) && error.code === "ENOENT") {
-				return [];
-			}
-			throw error;
-		}
-
 		const locations: ResolvedItemLocation[] = [];
 		const seenSlugs = new Set<string>();
 
-		for (const entry of entries) {
-			if (entry.name.startsWith(".")) {
-				continue;
+		const walkDir = async (
+			currentDir: string,
+			relSegments: readonly string[],
+		): Promise<void> => {
+			let entries: import("node:fs").Dirent[];
+			try {
+				entries = await fs.readdir(currentDir, { withFileTypes: true });
+			} catch (error) {
+				if (isErrnoException(error) && error.code === "ENOENT") {
+					return;
+				}
+				throw error;
 			}
-			if (entry.isDirectory()) {
-				const bundleDir = assertWithinDir(
+
+			const subdirs: { absDir: string; segments: string[] }[] = [];
+
+			for (const entry of entries) {
+				if (entry.name.startsWith(".") || !entry.isDirectory()) {
+					continue;
+				}
+				const childDir = assertWithinDir(
 					collectionDir,
-					path.join(collectionDir, entry.name),
+					path.join(currentDir, entry.name),
 				);
+				const childSegments = [...relSegments, entry.name];
+				const childSlug = childSegments.join("/");
 				const bundleFile = assertWithinDir(
 					collectionDir,
-					path.join(bundleDir, "index.md"),
+					path.join(childDir, "index.md"),
 				);
 				if (await isFile(bundleFile)) {
-					seenSlugs.add(entry.name);
+					seenSlugs.add(childSlug);
 					locations.push({
-						slug: entry.name,
+						slug: childSlug,
 						absPath: bundleFile,
-						itemDir: bundleDir,
+						itemDir: childDir,
 						isBundle: true,
 					});
 				}
+				subdirs.push({
+					absDir: childDir,
+					segments: childSegments,
+				});
 			}
-		}
 
-		for (const entry of entries) {
-			if (entry.name.startsWith(".") || !entry.isFile()) {
-				continue;
+			for (const entry of entries) {
+				if (entry.name.startsWith(".") || !entry.isFile()) {
+					continue;
+				}
+				if (!entry.name.endsWith(".md") || entry.name === "index.md") {
+					continue;
+				}
+				const leafName = entry.name.slice(0, -3);
+				if (!leafName) {
+					continue;
+				}
+				const slug = [...relSegments, leafName].join("/");
+				if (seenSlugs.has(slug)) {
+					continue;
+				}
+				const singleFile = assertWithinDir(
+					collectionDir,
+					path.join(currentDir, entry.name),
+				);
+				seenSlugs.add(slug);
+				locations.push({
+					slug,
+					absPath: singleFile,
+					itemDir: currentDir,
+					isBundle: false,
+				});
 			}
-			if (!entry.name.endsWith(".md")) {
-				continue;
+
+			for (const subdir of subdirs) {
+				await walkDir(subdir.absDir, subdir.segments);
 			}
-			const slug = entry.name.slice(0, -3);
-			if (!slug || seenSlugs.has(slug)) {
-				continue;
-			}
-			const singleFile = assertWithinDir(
-				collectionDir,
-				path.join(collectionDir, entry.name),
-			);
-			seenSlugs.add(slug);
-			locations.push({
-				slug,
-				absPath: singleFile,
-				itemDir: collectionDir,
-				isBundle: false,
-			});
-		}
+		};
+
+		await walkDir(collectionDir, []);
 
 		const items = await Promise.all(
 			locations.map(async (location) => {
 				const raw = await fs.readFile(location.absPath, "utf8");
 				const { frontmatter } = parseMarkdownDocument(raw);
+				const parentId = findNearestParentIdInSet(location.slug, seenSlugs);
 				return buildItemSummary(
 					config,
 					this.contentRoot,
 					location,
 					frontmatter,
+					parentId,
 				);
 			}),
 		);
@@ -404,11 +540,13 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 		const location = await this.resolveExistingItem(config, id);
 		const raw = await fs.readFile(location.absPath, "utf8");
 		const { frontmatter, body } = parseMarkdownDocument(raw);
+		const parentId = await this.findNearestParentId(config, location.slug);
 		const summary = buildItemSummary(
 			config,
 			this.contentRoot,
 			location,
 			frontmatter,
+			parentId,
 		);
 		const media = await this.listItemMedia(config, location);
 
@@ -420,34 +558,50 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 		};
 	}
 
+	private async copyBundleColocatedFiles(
+		collectionDir: string,
+		sourceDir: string,
+		targetDir: string,
+	): Promise<void> {
+		const safeSourceDir = assertWithinDir(collectionDir, sourceDir);
+		const safeTargetDir = assertWithinDir(collectionDir, targetDir);
+
+		let entries: import("node:fs").Dirent[];
+		try {
+			entries = await fs.readdir(safeSourceDir, { withFileTypes: true });
+		} catch (error) {
+			if (isErrnoException(error) && error.code === "ENOENT") {
+				return;
+			}
+			throw error;
+		}
+
+		await fs.mkdir(safeTargetDir, { recursive: true });
+		for (const entry of entries) {
+			if (!entry.isFile() || entry.name.startsWith(".")) {
+				continue;
+			}
+			if (entry.name.toLowerCase().endsWith(".md")) {
+				continue;
+			}
+			const srcFile = assertWithinDir(
+				collectionDir,
+				path.join(safeSourceDir, entry.name),
+			);
+			const destFile = assertWithinDir(
+				collectionDir,
+				path.join(safeTargetDir, entry.name),
+			);
+			await fs.copyFile(srcFile, destFile);
+		}
+	}
+
 	async createItem(
 		collection: string,
 		input: CreateItemInput,
 	): Promise<StudioItemDetail> {
 		const config = this.getCollectionConfig(collection);
-		const slug = assertStrictSlug(input.slug);
 		const collectionDir = this.getCollectionDir(config);
-
-		const bundleDir = assertWithinDir(
-			collectionDir,
-			path.join(collectionDir, slug),
-		);
-		const bundleFile = assertWithinDir(
-			collectionDir,
-			path.join(bundleDir, "index.md"),
-		);
-		const singleFile = assertWithinDir(
-			collectionDir,
-			path.join(collectionDir, `${slug}.md`),
-		);
-
-		if ((await pathExists(singleFile)) || (await pathExists(bundleDir))) {
-			throw new StudioError(
-				409,
-				"CONFLICT",
-				`Item "${slug}" already exists in collection "${config.name}".`,
-			);
-		}
 
 		const createStyle = input.createStyle ?? config.defaultCreateStyle;
 		if (createStyle !== "bundle" && createStyle !== "file") {
@@ -467,6 +621,52 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 			);
 		}
 
+		let parentLocation: ResolvedItemLocation | undefined;
+		let fullSlug: string;
+		let fullSegments: string[];
+
+		if (input.parentId !== undefined) {
+			parentLocation = await this.resolveExistingItem(config, input.parentId);
+			const leafSlug = assertStrictLeafSlug(input.slug);
+			fullSlug = `${parentLocation.slug}/${leafSlug}`;
+			fullSegments = fullSlug.split("/");
+		} else {
+			const parsed = parseStrictNestedSlug(input.slug, "slug");
+			fullSlug = parsed.slug;
+			fullSegments = parsed.segments;
+		}
+
+		let sourceMediaLocation: ResolvedItemLocation | undefined;
+		if (input.copyMediaFromId !== undefined) {
+			sourceMediaLocation = await this.resolveExistingItem(
+				config,
+				input.copyMediaFromId,
+			);
+		}
+
+		const bundleDir = assertWithinDir(
+			collectionDir,
+			path.join(collectionDir, ...fullSegments),
+		);
+		const bundleFile = assertWithinDir(
+			collectionDir,
+			path.join(bundleDir, "index.md"),
+		);
+		const singleFile = assertWithinDir(collectionDir, `${bundleDir}.md`);
+
+		if (
+			(await pathExists(singleFile)) ||
+			(await pathExists(bundleFile)) ||
+			(await isFile(bundleDir)) ||
+			(await dirContainsMarkdownFile(bundleDir))
+		) {
+			throw new StudioError(
+				409,
+				"CONFLICT",
+				`Item "${fullSlug}" already exists in collection "${config.name}".`,
+			);
+		}
+
 		const merged = applyCollectionDefaults(config, {
 			title: input.title,
 			frontmatter: input.frontmatter,
@@ -474,10 +674,22 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 		const validated = validateFrontmatter(config, merged);
 		const serialized = serializeMarkdownDocument(config, validated, body);
 
+		if (parentLocation && !parentLocation.isBundle) {
+			await this.promoteSingleFileToBundle(config, parentLocation);
+		}
+
+		if (createStyle === "bundle" && sourceMediaLocation?.isBundle) {
+			await this.copyBundleColocatedFiles(
+				collectionDir,
+				sourceMediaLocation.itemDir,
+				bundleDir,
+			);
+		}
+
 		const targetPath = createStyle === "bundle" ? bundleFile : singleFile;
 		await writeFileAtomic(targetPath, serialized);
 
-		return this.getItem(collection, slug);
+		return this.getItem(collection, fullSlug);
 	}
 
 	async updateItem(
@@ -525,7 +737,7 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 			const mediaRoot = path.resolve(this.publicDir, "media");
 			const itemMediaDir = assertWithinDir(
 				mediaRoot,
-				path.join(mediaRoot, config.name, location.slug),
+				path.join(mediaRoot, config.name, ...location.slug.split("/")),
 			);
 			await fs.rm(itemMediaDir, { recursive: true, force: true });
 		}

@@ -374,6 +374,47 @@ async function handleApiRequest(
 			const collection = requireNonEmptyString(body.collection, "collection");
 			const slug = requireNonEmptyString(body.slug, "slug");
 
+			if (body.parentId !== undefined && typeof body.parentId !== "string") {
+				throw new StudioError(
+					400,
+					"INVALID_INPUT",
+					'Field "parentId" must be a string.',
+				);
+			}
+			let parentId: string | undefined;
+			if (typeof body.parentId === "string") {
+				const trimmedParentId = body.parentId.trim();
+				if (trimmedParentId.length === 0) {
+					throw new StudioError(
+						400,
+						"INVALID_INPUT",
+						'Field "parentId" must be a non-empty string when provided.',
+					);
+				}
+				parentId = trimmedParentId;
+			}
+			if (
+				body.copyMediaFromId !== undefined &&
+				typeof body.copyMediaFromId !== "string"
+			) {
+				throw new StudioError(
+					400,
+					"INVALID_INPUT",
+					'Field "copyMediaFromId" must be a string.',
+				);
+			}
+			let copyMediaFromId: string | undefined;
+			if (typeof body.copyMediaFromId === "string") {
+				const trimmedCopyFrom = body.copyMediaFromId.trim();
+				if (trimmedCopyFrom.length === 0) {
+					throw new StudioError(
+						400,
+						"INVALID_INPUT",
+						'Field "copyMediaFromId" must be a non-empty string when provided.',
+					);
+				}
+				copyMediaFromId = trimmedCopyFrom;
+			}
 			if (body.title !== undefined && typeof body.title !== "string") {
 				throw new StudioError(
 					400,
@@ -409,6 +450,8 @@ async function handleApiRequest(
 
 			const created = await deps.storage.createItem(collection, {
 				slug,
+				parentId,
+				copyMediaFromId,
 				title: body.title,
 				frontmatter: body.frontmatter,
 				body: body.body,
