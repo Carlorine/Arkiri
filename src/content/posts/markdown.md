@@ -7,6 +7,8 @@ category: Examples
 draft: false
 ---
 
+> 这篇保留早期 Markdown / Pandoc 对比样本，部分内容不是 Arkiri 支持的语法。当前可复现写法请以[内容与格式全览](/posts/content-format-guide/)为准；下面的 Pandoc 表格、定义列表、line block 和 `Table:` 图注不会转换为对应结构。
+
 # An h1 header
 
 Paragraphs are separated by a blank line.
@@ -27,8 +29,7 @@ content starts at 4-columns in.
 > They can span multiple paragraphs,
 > if you like.
 
-Use 3 dashes for an em-dash. Use 2 dashes for ranges (ex., "it's all
-in chapters 12--14"). Three dots ... will be converted to an ellipsis.
+Arkiri keeps `---`, `--`, and `...` as written inside prose. Use Unicode —, – and … when you want those punctuation marks.
 Unicode is supported. ☺
 
 ## An h2 header
@@ -95,7 +96,7 @@ Notice again how text always lines up on 4-space indents (including
 that last line which continues item 3 above).
 
 Here's a link to [a website](http://foo.bar), to a [local
-doc](local-doc.html), and to a [section heading in the current
+doc](/posts/markdown-basics/), and to a [section heading in the current
 doc](#an-h2-header). Here's a footnote [^1].
 
 [^1]: Footnote text goes here.

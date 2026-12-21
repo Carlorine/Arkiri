@@ -1,10 +1,10 @@
 /* ==========================================================================
-   endfield.css  (vendored from endfield-ui skill, assets/endfield.css)
+   endfield.css  (local base styles, originally from endfield-ui skill)
    --------------------------------------------------------------------------
    Variant for this site: standard (yellow / neutral / standard / contours /
    standard / full). Set once on <html data-ef-*>, see src/layouts/Layout.astro.
 
-   LOCAL PATCHES (the only differences from the upstream file):
+   Theme integration notes:
      1. contour SVG urls are absolute (/contours/...), files live in public/contours
      2. dark theme selector is `:root.dark` (this site switches with the class
         written by src/utils/setting-utils.ts; <html data-theme> is reserved for
@@ -17,16 +17,17 @@
    Light by default; dark only with <html class="dark"> (that class is written
    by src/utils/setting-utils.ts).
 
-   Read ../SKILL.md first. In short:
+   Project UI conventions live in docs/UI.md; no external skill is required.
+   Read this base together with endfield-project.css and component styles:
      - paper, ink and one yellow; yellow means "here" or "you can act on this"
      - cut corners on whatever can be pressed; hairlines, not boxes
      - real fields (numbers, dates, counts) in the wide face, tabular figures
      - motion is short, hard and mechanical, and switches off under
        prefers-reduced-motion
 
-   Fonts are not loaded here. Self-host them (see references/tokens.md):
-     a wide geometric sans for Latin and figures (Saira, variable width and
-     weight) and a heavy-capable Chinese sans (Noto Sans SC / 思源黑体).
+   Fonts are loaded by src/layouts/Layout.astro. Project font stacks and
+   surface overrides live in endfield-project.css; the defaults below are
+   retained from the original base.
    ========================================================================== */
 
 /* ---------- 1. tokens ---------- */

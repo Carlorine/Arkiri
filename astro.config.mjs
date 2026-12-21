@@ -3,6 +3,7 @@ import sitemap from "@astrojs/sitemap";
 import svelte from "@astrojs/svelte";
 import tailwind from "@astrojs/tailwind";
 import { pluginCollapsibleSections } from "@expressive-code/plugin-collapsible-sections";
+import { pluginLineNumbers } from "@expressive-code/plugin-line-numbers";
 import swup from "@swup/astro";
 import { defineConfig } from "astro/config";
 import expressiveCode from "astro-expressive-code";
@@ -19,6 +20,7 @@ import { studioCollections } from "./src/content/schema.ts";
 import { pluginCustomCopyButton } from "./src/plugins/expressive-code/custom-copy-button.js";
 import { pluginLanguageBadge } from "./src/plugins/expressive-code/language-badge.ts";
 import { AdmonitionComponent } from "./src/plugins/rehype-component-admonition.mjs";
+import { rehypeScrollableTables } from "./src/plugins/rehype-scrollable-tables.mjs";
 import { parseDirectiveNode } from "./src/plugins/remark-directive-rehype.js";
 import { remarkExcerpt } from "./src/plugins/remark-excerpt.js";
 import { remarkGithubAdmonitions } from "./src/plugins/remark-github-admonitions.mjs";
@@ -62,11 +64,13 @@ export default defineConfig({
 				theme.type === "dark" ? ":root.dark" : ":root:not(.dark)",
 			plugins: [
 				pluginCollapsibleSections(),
+				pluginLineNumbers(),
 				pluginLanguageBadge(),
 				pluginCustomCopyButton(),
 			],
 			defaultProps: {
 				wrap: true,
+				showLineNumbers: false,
 			},
 			styleOverrides: {
 				// Opaque equivalents let syntax contrast correction account for the
@@ -120,6 +124,7 @@ export default defineConfig({
 		rehypePlugins: [
 			rehypeKatex,
 			rehypeSlug,
+			rehypeScrollableTables,
 			[
 				rehypeComponents,
 				{

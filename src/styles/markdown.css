@@ -10,6 +10,7 @@
 .custom-md {
     /* one reading measure; the sheet around it may be wider */
     max-width: var(--ef-measure);
+    overflow-wrap: anywhere;
     font-family: var(--ef-font-text);
     font-size: var(--ef-t-body);
     line-height: 1.85;
@@ -297,6 +298,24 @@
 }
 
 /* ---------- tables ---------- */
+.custom-md .table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    margin-block: 1.6em;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ef-rule) transparent;
+}
+
+.custom-md .table-scroll:focus-visible {
+    outline: 2px solid var(--ef-ink);
+    outline-offset: 2px;
+}
+
+.custom-md .table-scroll > table {
+    margin-block: 0;
+    overflow-wrap: normal;
+}
+
 .custom-md table {
     width: 100%;
     margin-block: 1.6em;

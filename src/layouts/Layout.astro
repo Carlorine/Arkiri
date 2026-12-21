@@ -10,9 +10,9 @@ import { defaultFavicons } from "../constants/icon";
 import type { Favicon } from "../types/config";
 import { pathsEqual, url } from "../utils/url-utils";
 import "katex/dist/katex.css";
-// UI kit: the vendored endfield-ui stylesheet (explicit entry, see docs/plan).
+// Local UI styles; project conventions are documented in docs/UI.md.
 // Do not rely on src/styles/* being picked up by a glob anywhere.
-// Order matters: fonts -> kit -> project overrides.
+// Order matters: fonts -> base styles -> project overrides.
 import "@fontsource-variable/outfit";
 import "../styles/fonts-harmonyos.css";
 import "@fontsource-variable/jetbrains-mono";

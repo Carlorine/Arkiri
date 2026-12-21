@@ -2,22 +2,16 @@
 
 一个用 Astro 构建的个人博客框架。
 
-## 字体
-
-- **界面西文**：通过 `@fontsource-variable/outfit` 自托管的 [Outfit](https://fontsource.org/fonts/outfit) 可变字体（OFL），随项目打包，按 `unicode-range` 分片加载。
-- **正文（中英文）**：HarmonyOS Sans SC Regular + Bold，来自 Huawei Device Co., Ltd.，按 `unicode-range` 切成 woff2 分片放在 `public/fonts/harmonyos-sc/`。授权文件见同目录 `LICENSE.txt`；页脚注明 `Typeface: HarmonyOS Sans (Huawei)`。字体本身未做字形修改，只做了网页分发所需的分片与格式转换。
-- 中文界面与标题统一使用 HarmonyOS Sans SC；西文站名与标题使用 Outfit，通过字号与字重建立层级。
-- 代码统一使用 JetBrains Mono；中文注释回落到 HarmonyOS Sans SC。
+界面风格、字体、布局和样式维护约定见 [UI 文档](docs/UI.md)。
 
 ## 功能
 
-- 三栏布局：左栏贴视口边缘，正文列固定 712px 居中，右侧页边放目录与小组件；≥1200 时启用，以下退回顶栏 + 单栏。
+- 阅读布局：顶部导航，宽屏主栏与右侧目录/小组件，窄屏单栏。
 - 主题两态：默认浅色，单按钮切换，无「跟随系统」，刷新保持。
 - 中英切换：界面文案在构建时双语渲染，切换只改 `<html data-ui-lang>`，不重新加载、不复制路由；文章正文不翻译。
-- 目录吸顶：文章页右栏只保留目录，随滚动停留；首页/归档/关于仍是三块面板。
+- 目录吸顶：文章页右栏只保留目录，随滚动停留；首页/归档/关于保留侧栏小组件。
 - 换页动效：单页跳转只播一次快门动画（出站阶段无动画）。
 - 搜索：Pagefind 全文检索；RSS 与 sitemap 由 Astro 生成。
-- 根字号固定 20px，版式不随浏览器默认字号漂移（浏览器缩放仍有效）。
 
 ## 开发
 
@@ -33,12 +27,14 @@ pnpm preview   # 预览构建产物
 ## 项目结构
 
 ```
+docs/
+  UI.md              UI 风格、字体与样式维护约定
 src/
-  components/        界面组件（ef/ 为套件风格组件，widget/ 为侧栏组件）
+  components/        界面组件（ef/ 为首页展示组件，widget/ 为侧栏与设置组件）
   content/           文章、关于页等 Markdown 内容（保留中文写作与格式指南）
-  layouts/           Layout.astro（全局外壳）与 MainGridLayout.astro（三栏栅格）
+  layouts/           Layout.astro（全局外壳）与 MainGridLayout.astro（主栏与页边栅格）
   pages/             路由：首页分页、文章、归档、关于、RSS、sitemap
-  styles/            endfield.css（套件）、endfield-project.css（项目覆盖）、
+  styles/            endfield.css（本地基础样式）、endfield-project.css（项目覆盖）、
                      fonts-harmonyos.css、markdown 与过渡样式
 public/
   fonts/             HarmonyOS Sans 分片字体及历史 Saira 资源（不再加载）
@@ -48,6 +44,6 @@ public/
 ## 致谢与许可
 
 - 本项目基于 [Fuwari](https://github.com/saicaca/fuwari)（MIT）开发，沿用其博客基础能力，并重做了界面与交互。原作者版权与许可声明保留在仓库的 `LICENSE` 中。
-- 界面参考：[endfield-ui skill](https://github.com/hhikr/endfield-ui-skill)。
+- 早期界面设计与基础样式参考 [endfield-ui skill](https://github.com/hhikr/endfield-ui-skill)，后续按本项目的 [UI 约定](docs/UI.md)独立维护。
 - 字体：Outfit（OFL，许可证随 Fontsource 包提供）、HarmonyOS Sans（Huawei Device Co., Ltd.，见 `public/fonts/harmonyos-sc/LICENSE.txt`）。
 - 本站内容与代码：见仓库 `LICENSE`。

@@ -71,6 +71,8 @@ lang: zh_CN
 | `draft` | `true` 为草稿，默认 `false` | 否 |
 | `lang` | 正文语言，例如 `zh_CN`、`en`、`ja` | 否 |
 
+目录由 `src/config.ts` 的 `siteConfig.toc.enable` 和 `depth` 全站控制，不支持文章级 `toc` 字段。目录按正文最浅标题起算，当前显示两层；窄屏隐藏侧栏目录，正文锚点仍可使用。
+
 `lang` 声明正文语言，不会自动翻译文章。`prevTitle`、`prevSlug`、`nextTitle`、`nextSlug` 由站点维护，无需填写。
 
 :::note[草稿在预览与发布时的区别]
@@ -211,7 +213,23 @@ lang: zh_CN
 | [媒体样例](#音频与视频) | 可播放 | 2 |
 ```
 
+原生 HTML 表格不经过 Markdown 表格包装；宽 HTML 表格需自行包在 `<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格">...</div>` 中。
+
 单元格里支持行内格式；需要显示竖线时写成 `\|`。单元格换行可以使用 `<br>`。多段正文、复杂合并单元格请改用 HTML 表格。
+
+### 宽表格
+
+宽表格应在自己的区域横向滚动，不应撑宽文章。可用 Tab 聚焦滚动区，再用方向键查看后续列。
+
+| 字段 | 开发预览 | 正式构建 | 搜索索引 | 图片处理 | 目录更新 | 内容路径 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| article | enabled | enabled | enabled | optimized | automatic | src/content/posts/my-article/index.md |
+
+```markdown
+| 字段 | 开发预览 | 正式构建 | 搜索索引 | 图片处理 | 目录更新 | 内容路径 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| article | enabled | enabled | enabled | optimized | automatic | src/content/posts/my-article/index.md |
+```
 
 ## 链接与脚注
 
@@ -230,6 +248,8 @@ lang: zh_CN
 [archive]: /archive/
 [^writing]: 补充说明写在这里。
 ```
+
+长地址也应在阅读区域内换行：<https://example.com/articles/abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789>。
 
 ## 五种提示块
 
@@ -382,6 +402,20 @@ $$
 ```
 
 公式由 KaTeX 渲染，支持其数学命令集合。较宽的独立公式可以在块内横向滚动。
+
+### 长公式与手动编号
+
+$$
+f(x) = \underbrace{x + x^2 + x^3 + x^4 + x^5 + x^6 + x^7 + x^8 + x^9 + x^{10} + x^{11} + x^{12}}_{\text{长公式可横向滚动}} \tag{1}
+$$
+
+```latex
+$$
+f(x) = \underbrace{x + x^2 + x^3 + x^4 + x^5 + x^6 + x^7 + x^8 + x^9 + x^{10} + x^{11} + x^{12}}_{\text{长公式可横向滚动}} \tag{1}
+$$
+```
+
+使用 `\tag{1}` 手动编号；没有自动连续编号、`\label` / `\ref` 交叉引用功能。
 
 ## 代码高亮与窗口
 
@@ -636,6 +670,16 @@ PNG、JPEG、WebP、GIF、AVIF、SVG 可作为图片资源，具体显示能力�
 </figure>
 ```
 
+### 图片作为链接
+
+[![点击图标前往基础排版文章](/favicon/favicon-light-128.png)](/posts/markdown-basics/)
+
+```markdown
+[![点击图标前往基础排版文章](/favicon/favicon-light-128.png)](/posts/markdown-basics/)
+```
+
+独立图片点击缩放；放在链接内的图片保留链接跳转。
+
 ## 音频与视频
 
 Markdown 没有独立的音视频简写，直接使用 HTML 的 `<audio>` 和 `<video>`。这里的两个短样例随站点本地提供，不需要外部播放器。
@@ -725,6 +769,44 @@ Markdown 没有独立的音视频简写，直接使用 HTML 的 `<audio>` 和 `<
 
 其他允许嵌入的网站也可使用 `iframe`。目标网站的安全策略、登录状态、地区与网络会影响显示；不允许嵌入的页面，请改成普通链接。
 
+## 边界与不支持的写法
+
+### 重复标题
+
+同名标题仍有不同的锚点：本节为 `#重复标题`，下一节为 `#重复标题-1`。中英文标题都由渲染器生成 ID，可通过标题后的 `#` 复制目标地址。
+
+### 重复标题
+
+长标题会换行：
+
+#### ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
+
+- 第一层
+  - 第二层
+    - 第三层
+      - 第四层：深层列表仍保留缩进，写作时尽量减少嵌套。
+
+```markdown
+### 重复标题
+### 重复标题
+#### ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
+
+- 第一层
+  - 第二层
+    - 第三层
+      - 第四层：深层列表仍保留缩进，写作时尽量减少嵌套。
+```
+
+未启用的代码语言（包括 `mermaid`）按纯文本代码展示，不生成图表：
+
+```mermaid
+graph LR
+  A --> B
+```
+
+定义列表、Pandoc 的 `Table:` 图注和 `||剧透||` 没有专用解析，可能作为普通文字或其他 Markdown 结构显示。未知 `:指令[内容]` 没有组件语义，不应依赖它的展示。用代码块展示这些源码；定义列表改用 HTML `<dl>`，图注改用 `<figure>`，剧透使用本站 `:spoiler`。
+
+正文可以为空（仍显示文章标题和元数据），空段落不产生占位高度。连续媒体沿用各自尺寸约束；HTML 音视频应使用上文的响应式尺寸写法。
 ## 从样例到自己的文章
 
 先复制文章信息，再挑选需要的正文片段。保存后在本地预览检查图片、目录、代码复制和媒体播放；最后运行 `pnpm build`，确认文章进入正式构建与搜索索引。

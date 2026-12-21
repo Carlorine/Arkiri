@@ -34,7 +34,7 @@ const {
 } = Astro.props;
 
 // Reading pages put the table of contents in the page margin.
-const hasMargin = headings.length > 0;
+const hasMargin = siteConfig.toc.enable && headings.length > 0;
 ---
 
 <Layout title={title} banner={banner} description={description} lang={lang} setOGTypeArticle={setOGTypeArticle}>
