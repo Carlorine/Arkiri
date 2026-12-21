@@ -1,5 +1,12 @@
 <script lang="ts">
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import {
+	copyLineDown,
+	defaultKeymap,
+	history,
+	historyKeymap,
+	moveLineDown,
+	moveLineUp,
+} from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { bracketMatching, indentOnInput } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
@@ -15,21 +22,43 @@ import {
 } from "@codemirror/view";
 import { onMount, tick, untrack } from "svelte";
 import type { MediaUploadResult } from "../../types";
+import { AUTO_PAIR_HINTS, markdownSmartEditing } from "../editor/auto-pair";
 import { createStudioEditorTheme } from "../editor/cm-theme";
 import {
+	type CalloutType,
+	clearHeading,
 	filenameToAlt,
 	indentListOrLine,
 	insertBlockTemplate,
+	insertCallout,
 	insertCodeBlock,
+	insertDetailsToggle,
+	insertDivider,
+	insertFootnote,
 	insertImageMarkdown,
+	insertImageUrl,
 	insertLink,
+	insertMathBlock,
+	insertTable,
+	insertTodayDate,
 	outdentListOrLine,
 	setHeadingLevel,
+	toggleBlockquote,
+	toggleBulletList,
+	toggleInlineMath,
+	toggleOrderedList,
+	toggleStrikethrough,
+	toggleTaskCheckbox,
+	toggleTaskList,
 	toggleWrap,
 } from "../editor/markdown-commands";
 import {
 	detectSlashQuery,
+	EDITOR_SHORTCUTS,
+	type EditorShortcutGroup,
 	filterSlashCommands,
+	SLASH_GROUP_ORDER,
+	type SlashCommandGroup,
 	type SlashCommandItem,
 	type SlashQueryMatch,
 } from "../editor/slash-commands";
@@ -54,10 +83,64 @@ let {
 	onuploadimage,
 }: Props = $props();
 
+interface CalloutOption {
+	readonly type: CalloutType;
+	readonly label: string;
+	readonly badge: string;
+	readonly hint: string;
+	readonly tone: "info" | "success" | "accent" | "warning" | "danger";
+}
+
+const CALLOUT_OPTIONS: readonly CalloutOption[] = [
+	{
+		type: "NOTE",
+		label: "Note",
+		badge: "i",
+		hint: "General context or note",
+		tone: "info",
+	},
+	{
+		type: "TIP",
+		label: "Tip",
+		badge: "T",
+		hint: "Helpful advice or shortcut",
+		tone: "success",
+	},
+	{
+		type: "IMPORTANT",
+		label: "Important",
+		badge: "!",
+		hint: "Key information to highlight",
+		tone: "accent",
+	},
+	{
+		type: "WARNING",
+		label: "Warning",
+		badge: "W",
+		hint: "Caution before proceeding",
+		tone: "warning",
+	},
+	{
+		type: "CAUTION",
+		label: "Caution",
+		badge: "C",
+		hint: "Critical or destructive risk",
+		tone: "danger",
+	},
+];
+
+const SHORTCUT_GROUPS: readonly EditorShortcutGroup[] = [
+	"Inline",
+	"Structure",
+	"Blocks & Editing",
+];
+
 let rootEl = $state<HTMLDivElement | null>(null);
 let editorHostEl = $state<HTMLDivElement | null>(null);
 let fileInputEl = $state<HTMLInputElement | null>(null);
 let slashMenuEl = $state<HTMLDivElement | null>(null);
+let calloutWrapperEl = $state<HTMLDivElement | null>(null);
+let shortcutsWrapperEl = $state<HTMLDivElement | null>(null);
 
 let slashMatch = $state<SlashQueryMatch | null>(null);
 let slashActiveIndex = $state(0);
@@ -71,14 +154,65 @@ let slashPosition = $state<{
 	placement: "below",
 });
 
+let calloutMenuOpen = $state(false);
+let shortcutsOpen = $state(false);
+let isMac = $state(true);
+
 let isUploading = $state(false);
 let uploadCount = $state(0);
 let uploadError = $state<string | null>(null);
 let isDraggingOver = $state(false);
 
-const filteredSlashCommands = $derived(
-	slashMatch ? filterSlashCommands(slashMatch.query) : [],
+const isSlashFiltering = $derived(
+	Boolean(slashMatch && slashMatch.query.trim().length > 0),
 );
+
+const groupedSlashSections = $derived.by(() => {
+	if (!slashMatch || isSlashFiltering) {
+		return [] as Array<{
+			group: SlashCommandGroup;
+			items: Array<{ cmd: SlashCommandItem; index: number }>;
+		}>;
+	}
+	const all = filterSlashCommands("");
+	const sections: Array<{
+		group: SlashCommandGroup;
+		items: Array<{ cmd: SlashCommandItem; index: number }>;
+	}> = [];
+	let flatIndex = 0;
+	for (const group of SLASH_GROUP_ORDER) {
+		const groupCmds = all.filter((cmd) => cmd.group === group);
+		if (groupCmds.length === 0) {
+			continue;
+		}
+		sections.push({
+			group,
+			items: groupCmds.map((cmd) => ({ cmd, index: flatIndex++ })),
+		});
+	}
+	return sections;
+});
+
+const displayedSlashCommands = $derived.by(() => {
+	if (!slashMatch) {
+		return [] as SlashCommandItem[];
+	}
+	if (isSlashFiltering) {
+		return filterSlashCommands(slashMatch.query);
+	}
+	return groupedSlashSections.flatMap((section) =>
+		section.items.map((entry) => entry.cmd),
+	);
+});
+
+const groupedShortcuts = $derived(
+	SHORTCUT_GROUPS.map((group) => ({
+		group,
+		items: EDITOR_SHORTCUTS.filter((item) => item.group === group),
+	})).filter((section) => section.items.length > 0),
+);
+
+const docStats = $derived(computeDocStats(value));
 
 let view: EditorView | null = null;
 let activeDocKey = "";
@@ -90,6 +224,36 @@ let dragDepth = 0;
 const themeCompartment = new Compartment();
 const editableCompartment = new Compartment();
 
+function computeDocStats(text: string): { words: number; chars: number } {
+	const chars = text.length;
+	if (chars === 0) {
+		return { words: 0, chars: 0 };
+	}
+	const cjkMatches = text.match(
+		/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g,
+	);
+	const cjkCount = cjkMatches ? cjkMatches.length : 0;
+	const withoutCjk = text.replace(
+		/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g,
+		" ",
+	);
+	const latinWords = withoutCjk.match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g);
+	return {
+		words: cjkCount + (latinWords ? latinWords.length : 0),
+		chars,
+	};
+}
+
+function formatShortcutLabel(keys: string): string {
+	if (!isMac) {
+		return keys.replaceAll("Mod+", "Ctrl+");
+	}
+	return keys
+		.replaceAll("Mod+", "⌘")
+		.replaceAll("Shift+", "⇧")
+		.replaceAll("Alt+", "⌥");
+}
+
 function isSlashMenuOpen(): boolean {
 	return slashMatch !== null && !disabled;
 }
@@ -100,6 +264,11 @@ function closeSlashMenu(rememberDismissed = false): void {
 	}
 	slashMatch = null;
 	slashActiveIndex = 0;
+}
+
+function closePopovers(): void {
+	calloutMenuOpen = false;
+	shortcutsOpen = false;
 }
 
 function updateSlashMenuPosition(
@@ -115,8 +284,8 @@ function updateSlashMenuPosition(
 		return;
 	}
 	const rootRect = rootEl.getBoundingClientRect();
-	const menuWidth = 288;
-	const estimatedHeight = 300;
+	const menuWidth = 324;
+	const estimatedHeight = 340;
 	const spaceBelow = window.innerHeight - coords.bottom;
 	const placement: "below" | "above" =
 		spaceBelow < estimatedHeight && coords.top > estimatedHeight
@@ -187,6 +356,37 @@ function executeSlashCommand(cmd: SlashCommandItem): void {
 		return;
 	}
 
+	if (cmd.action === "command" && cmd.commandId) {
+		switch (cmd.commandId) {
+			case "footnote":
+				insertFootnote(view, replaceRange);
+				break;
+			case "today":
+				insertTodayDate(view, replaceRange);
+				break;
+			case "link":
+				insertLink(view, replaceRange);
+				break;
+			case "inline-math":
+				toggleInlineMath(view, replaceRange);
+				break;
+			case "image-url":
+				insertImageUrl(view, replaceRange);
+				break;
+			case "details":
+				insertDetailsToggle(view, replaceRange);
+				break;
+			case "table-2x2":
+				insertTable(view, 2, 2, replaceRange);
+				break;
+			case "table-3x2":
+				insertTable(view, 3, 2, replaceRange);
+				break;
+		}
+		view.focus();
+		return;
+	}
+
 	if (cmd.template !== undefined) {
 		insertBlockTemplate(view, cmd.template, cmd.cursorOffset, replaceRange);
 		view.focus();
@@ -211,11 +411,11 @@ function createEditorState(
 			{
 				key: "ArrowDown",
 				run: () => {
-					if (!isSlashMenuOpen() || filteredSlashCommands.length === 0) {
+					if (!isSlashMenuOpen() || displayedSlashCommands.length === 0) {
 						return false;
 					}
 					slashActiveIndex =
-						(slashActiveIndex + 1) % filteredSlashCommands.length;
+						(slashActiveIndex + 1) % displayedSlashCommands.length;
 					void scrollActiveSlashItemIntoView();
 					return true;
 				},
@@ -223,12 +423,12 @@ function createEditorState(
 			{
 				key: "ArrowUp",
 				run: () => {
-					if (!isSlashMenuOpen() || filteredSlashCommands.length === 0) {
+					if (!isSlashMenuOpen() || displayedSlashCommands.length === 0) {
 						return false;
 					}
 					slashActiveIndex =
-						(slashActiveIndex - 1 + filteredSlashCommands.length) %
-						filteredSlashCommands.length;
+						(slashActiveIndex - 1 + displayedSlashCommands.length) %
+						displayedSlashCommands.length;
 					void scrollActiveSlashItemIntoView();
 					return true;
 				},
@@ -236,10 +436,10 @@ function createEditorState(
 			{
 				key: "Enter",
 				run: () => {
-					if (!isSlashMenuOpen() || filteredSlashCommands.length === 0) {
+					if (!isSlashMenuOpen() || displayedSlashCommands.length === 0) {
 						return false;
 					}
-					const selected = filteredSlashCommands[slashActiveIndex];
+					const selected = displayedSlashCommands[slashActiveIndex];
 					if (!selected) {
 						return false;
 					}
@@ -273,14 +473,34 @@ function createEditorState(
 				run: (editorView) => toggleWrap(editorView, "*", "italic text"),
 			},
 			{
+				key: "Mod-Shift-x",
+				preventDefault: true,
+				run: (editorView) => toggleStrikethrough(editorView),
+			},
+			{
 				key: "Mod-e",
 				preventDefault: true,
 				run: (editorView) => toggleWrap(editorView, "`", "code"),
 			},
 			{
+				key: "Mod-Shift-m",
+				preventDefault: true,
+				run: (editorView) => toggleInlineMath(editorView),
+			},
+			{
+				key: "Mod-Alt-m",
+				preventDefault: true,
+				run: (editorView) => insertMathBlock(editorView),
+			},
+			{
 				key: "Mod-k",
 				preventDefault: true,
 				run: (editorView) => insertLink(editorView),
+			},
+			{
+				key: "Mod-0",
+				preventDefault: true,
+				run: (editorView) => clearHeading(editorView),
 			},
 			{
 				key: "Mod-1",
@@ -303,9 +523,53 @@ function createEditorState(
 				run: (editorView) => setHeadingLevel(editorView, 4),
 			},
 			{
+				key: "Mod-Shift-q",
+				preventDefault: true,
+				run: (editorView) => toggleBlockquote(editorView),
+			},
+			{
+				key: "Mod-Shift-7",
+				preventDefault: true,
+				run: (editorView) => toggleOrderedList(editorView),
+			},
+			{
+				key: "Mod-Shift-8",
+				preventDefault: true,
+				run: (editorView) => toggleBulletList(editorView),
+			},
+			{
+				key: "Mod-Shift-9",
+				preventDefault: true,
+				run: (editorView) => toggleTaskList(editorView),
+			},
+			{
+				key: "Mod-Enter",
+				run: (editorView) => toggleTaskCheckbox(editorView),
+			},
+			{
 				key: "Mod-Shift-c",
 				preventDefault: true,
 				run: (editorView) => insertCodeBlock(editorView),
+			},
+			{
+				key: "Mod-Shift-h",
+				preventDefault: true,
+				run: (editorView) => insertDivider(editorView),
+			},
+			{
+				key: "Alt-ArrowUp",
+				preventDefault: true,
+				run: moveLineUp,
+			},
+			{
+				key: "Alt-ArrowDown",
+				preventDefault: true,
+				run: moveLineDown,
+			},
+			{
+				key: "Mod-Shift-d",
+				preventDefault: true,
+				run: copyLineDown,
 			},
 			{
 				key: "Tab",
@@ -382,6 +646,7 @@ function createEditorState(
 				EditorState.readOnly.of(isDisabled),
 			]),
 			slashAndSaveKeymap,
+			markdownSmartEditing({ isSlashMenuOpen }),
 			markdownShortcutsKeymap,
 			keymap.of([...defaultKeymap, ...historyKeymap]),
 			updateListener,
@@ -536,11 +801,19 @@ function runToolbarAction(action: (editorView: EditorView) => boolean): void {
 	if (!view || disabled) {
 		return;
 	}
+	closePopovers();
 	action(view);
 	view.focus();
 }
 
+function handleInsertCalloutOption(type: CalloutType): void {
+	calloutMenuOpen = false;
+	runToolbarAction((v) => insertCallout(v, type));
+}
+
 onMount(() => {
+	isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
 	if (!editorHostEl) {
 		return;
 	}
@@ -550,7 +823,39 @@ onMount(() => {
 		parent: editorHostEl,
 	});
 
+	const handleWindowPointerDown = (event: PointerEvent) => {
+		const target = event.target as Node | null;
+		if (!target) {
+			return;
+		}
+		if (
+			calloutMenuOpen &&
+			calloutWrapperEl &&
+			!calloutWrapperEl.contains(target)
+		) {
+			calloutMenuOpen = false;
+		}
+		if (
+			shortcutsOpen &&
+			shortcutsWrapperEl &&
+			!shortcutsWrapperEl.contains(target)
+		) {
+			shortcutsOpen = false;
+		}
+	};
+
+	const handleWindowKeyDown = (event: KeyboardEvent) => {
+		if (event.key === "Escape" && (calloutMenuOpen || shortcutsOpen)) {
+			closePopovers();
+		}
+	};
+
+	window.addEventListener("pointerdown", handleWindowPointerDown);
+	window.addEventListener("keydown", handleWindowKeyDown);
+
 	return () => {
+		window.removeEventListener("pointerdown", handleWindowPointerDown);
+		window.removeEventListener("keydown", handleWindowKeyDown);
 		view?.destroy();
 		view = null;
 	};
@@ -568,6 +873,8 @@ $effect(() => {
 		dismissedSlashFrom = null;
 		slashMatch = null;
 		slashActiveIndex = 0;
+		calloutMenuOpen = false;
+		shortcutsOpen = false;
 		uploadError = null;
 		pendingImagePos = null;
 
@@ -638,11 +945,12 @@ $effect(() => {
 		role="toolbar"
 		aria-label="Markdown formatting"
 	>
+		<!-- Inline formatting group -->
 		<div class="st-toolbar-group">
 			<button
 				type="button"
 				class="st-tb-btn st-tb-strong"
-				title="Bold (Cmd/Ctrl+B)"
+				title={`Bold (${formatShortcutLabel("Mod+B")})`}
 				aria-label="Bold"
 				{disabled}
 				onmousedown={(e) => e.preventDefault()}
@@ -654,7 +962,7 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn st-tb-italic"
-				title="Italic (Cmd/Ctrl+I)"
+				title={`Italic (${formatShortcutLabel("Mod+I")})`}
 				aria-label="Italic"
 				{disabled}
 				onmousedown={(e) => e.preventDefault()}
@@ -665,8 +973,19 @@ $effect(() => {
 			</button>
 			<button
 				type="button"
+				class="st-tb-btn st-tb-strike"
+				title={`Strikethrough (${formatShortcutLabel("Mod+Shift+X")})`}
+				aria-label="Strikethrough"
+				{disabled}
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => runToolbarAction((v) => toggleStrikethrough(v))}
+			>
+				S
+			</button>
+			<button
+				type="button"
 				class="st-tb-btn st-tb-mono"
-				title="Inline Code (Cmd/Ctrl+E)"
+				title={`Inline Code (${formatShortcutLabel("Mod+E")})`}
 				aria-label="Inline code"
 				{disabled}
 				onmousedown={(e) => e.preventDefault()}
@@ -676,8 +995,19 @@ $effect(() => {
 			</button>
 			<button
 				type="button"
+				class="st-tb-btn st-tb-mono"
+				title={`Inline Math (${formatShortcutLabel("Mod+Shift+M")})`}
+				aria-label="Inline math"
+				{disabled}
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => runToolbarAction((v) => toggleInlineMath(v))}
+			>
+				$
+			</button>
+			<button
+				type="button"
 				class="st-tb-btn"
-				title="Link (Cmd/Ctrl+K)"
+				title={`Insert Link (${formatShortcutLabel("Mod+K")})`}
 				aria-label="Insert link"
 				{disabled}
 				onmousedown={(e) => e.preventDefault()}
@@ -705,11 +1035,12 @@ $effect(() => {
 
 		<span class="st-toolbar-sep" aria-hidden="true"></span>
 
+		<!-- Structure group -->
 		<div class="st-toolbar-group">
 			<button
 				type="button"
 				class="st-tb-btn"
-				title="Heading 1 (Cmd/Ctrl+1)"
+				title={`Heading 1 (${formatShortcutLabel("Mod+1")})`}
 				aria-label="Heading 1"
 				{disabled}
 				onmousedown={(e) => e.preventDefault()}
@@ -720,7 +1051,7 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn"
-				title="Heading 2 (Cmd/Ctrl+2)"
+				title={`Heading 2 (${formatShortcutLabel("Mod+2")})`}
 				aria-label="Heading 2"
 				{disabled}
 				onmousedown={(e) => e.preventDefault()}
@@ -731,7 +1062,7 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn"
-				title="Heading 3 (Cmd/Ctrl+3)"
+				title={`Heading 3 (${formatShortcutLabel("Mod+3")})`}
 				aria-label="Heading 3"
 				{disabled}
 				onmousedown={(e) => e.preventDefault()}
@@ -739,15 +1070,60 @@ $effect(() => {
 			>
 				H3
 			</button>
+			<button
+				type="button"
+				class="st-tb-btn st-tb-mono"
+				title={`Blockquote (${formatShortcutLabel("Mod+Shift+Q")})`}
+				aria-label="Blockquote"
+				{disabled}
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => runToolbarAction((v) => toggleBlockquote(v))}
+			>
+				&gt;
+			</button>
+			<button
+				type="button"
+				class="st-tb-btn"
+				title={`Bulleted List (${formatShortcutLabel("Mod+Shift+8")})`}
+				aria-label="Bulleted list"
+				{disabled}
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => runToolbarAction((v) => toggleBulletList(v))}
+			>
+				•
+			</button>
+			<button
+				type="button"
+				class="st-tb-btn st-tb-mono"
+				title={`Numbered List (${formatShortcutLabel("Mod+Shift+7")})`}
+				aria-label="Numbered list"
+				{disabled}
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => runToolbarAction((v) => toggleOrderedList(v))}
+			>
+				1.
+			</button>
+			<button
+				type="button"
+				class="st-tb-btn"
+				title={`Task List (${formatShortcutLabel("Mod+Shift+9")})`}
+				aria-label="Task list"
+				{disabled}
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => runToolbarAction((v) => toggleTaskList(v))}
+			>
+				☑
+			</button>
 		</div>
 
 		<span class="st-toolbar-sep" aria-hidden="true"></span>
 
+		<!-- Blocks & media group -->
 		<div class="st-toolbar-group">
 			<button
 				type="button"
 				class="st-tb-btn"
-				title="Code Block (Cmd/Ctrl+Shift+C)"
+				title={`Code Block (${formatShortcutLabel("Mod+Shift+C")})`}
 				aria-label="Insert code block"
 				{disabled}
 				onmousedown={(e) => e.preventDefault()}
@@ -755,20 +1131,69 @@ $effect(() => {
 			>
 				Code
 			</button>
-			<button
-				type="button"
-				class="st-tb-btn"
-				title="Insert Note Callout"
-				aria-label="Insert callout"
-				{disabled}
-				onmousedown={(e) => e.preventDefault()}
-				onclick={() =>
-					runToolbarAction((v) =>
-						insertBlockTemplate(v, "> [!NOTE]\n> ", "> [!NOTE]\n> ".length),
-					)}
-			>
-				Callout
-			</button>
+
+			<div bind:this={calloutWrapperEl} class="st-popover-anchor">
+				<button
+					type="button"
+					class="st-tb-btn"
+					class:is-open={calloutMenuOpen}
+					data-testid="studio-callout-btn"
+					title="Insert GitHub Alert Callout"
+					aria-label="Insert callout"
+					aria-haspopup="menu"
+					aria-expanded={calloutMenuOpen}
+					{disabled}
+					onmousedown={(e) => e.preventDefault()}
+					onclick={() => {
+						shortcutsOpen = false;
+						calloutMenuOpen = !calloutMenuOpen;
+					}}
+				>
+					<span>Callout</span>
+					<svg
+						class="st-tb-caret"
+						viewBox="0 0 12 12"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.5"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M3 4.5 6 7.5 9 4.5" />
+					</svg>
+				</button>
+
+				{#if calloutMenuOpen && !disabled}
+					<div
+						class="st-callout-popover"
+						data-testid="studio-callout-menu"
+						role="menu"
+						aria-label="Callout types"
+					>
+						<div class="st-popover-title">GitHub Alerts</div>
+						{#each CALLOUT_OPTIONS as opt (opt.type)}
+							<button
+								type="button"
+								class="st-callout-option"
+								data-callout-type={opt.type}
+								role="menuitem"
+								onmousedown={(e) => e.preventDefault()}
+								onclick={() => handleInsertCalloutOption(opt.type)}
+							>
+								<span class={`st-callout-badge is-${opt.tone}`}>
+									{opt.badge}
+								</span>
+								<span class="st-callout-copy">
+									<span class="st-callout-label">{opt.label}</span>
+									<span class="st-callout-hint">{opt.hint}</span>
+								</span>
+							</button>
+						{/each}
+					</div>
+				{/if}
+			</div>
+
 			<button
 				type="button"
 				class="st-tb-btn"
@@ -776,34 +1201,32 @@ $effect(() => {
 				aria-label="Insert table"
 				{disabled}
 				onmousedown={(e) => e.preventDefault()}
-				onclick={() =>
-					runToolbarAction((v) =>
-						insertBlockTemplate(
-							v,
-							"| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |",
-							2,
-						),
-					)}
+				onclick={() => runToolbarAction((v) => insertTable(v, 3, 2))}
 			>
 				Table
 			</button>
 			<button
 				type="button"
-				class="st-tb-btn"
-				title="Insert Task List"
-				aria-label="Insert task list"
+				class="st-tb-btn st-tb-mono"
+				title={`Math Block (${formatShortcutLabel("Mod+Alt+M")})`}
+				aria-label="Insert math block"
 				{disabled}
 				onmousedown={(e) => e.preventDefault()}
-				onclick={() =>
-					runToolbarAction((v) => insertBlockTemplate(v, "- [ ] ", 6))}
+				onclick={() => runToolbarAction((v) => insertMathBlock(v))}
 			>
-				Task
+				$$
 			</button>
-		</div>
-
-		<span class="st-toolbar-sep" aria-hidden="true"></span>
-
-		<div class="st-toolbar-group">
+			<button
+				type="button"
+				class="st-tb-btn st-tb-mono"
+				title={`Divider (${formatShortcutLabel("Mod+Shift+H")})`}
+				aria-label="Insert divider"
+				{disabled}
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => runToolbarAction((v) => insertDivider(v))}
+			>
+				---
+			</button>
 			<button
 				type="button"
 				class="st-tb-btn st-tb-image"
@@ -812,6 +1235,7 @@ $effect(() => {
 				disabled={disabled || isUploading}
 				onmousedown={(e) => e.preventDefault()}
 				onclick={() => {
+					closePopovers();
 					pendingImagePos = null;
 					openImagePicker();
 				}}
@@ -834,15 +1258,95 @@ $effect(() => {
 			</button>
 		</div>
 
+		<!-- Right side: Upload status + Shortcuts & Auto-Pair Help popover -->
 		<div class="st-toolbar-status">
 			{#if isUploading}
 				<span class="st-upload-badge" role="status" aria-live="polite">
 					<span class="st-upload-dot"></span>
 					Uploading…
 				</span>
-			{:else}
-				<span class="st-slash-hint">Type <kbd>/</kbd> for blocks</span>
 			{/if}
+
+			<div bind:this={shortcutsWrapperEl} class="st-popover-anchor">
+				<button
+					type="button"
+					class="st-tb-btn st-help-btn"
+					class:is-open={shortcutsOpen}
+					data-testid="studio-shortcuts-btn"
+					title="Keyboard shortcuts & smart auto-pair reference"
+					aria-label="Shortcuts and auto-pair help"
+					aria-haspopup="dialog"
+					aria-expanded={shortcutsOpen}
+					onmousedown={(e) => e.preventDefault()}
+					onclick={() => {
+						calloutMenuOpen = false;
+						shortcutsOpen = !shortcutsOpen;
+					}}
+				>
+					?
+				</button>
+
+				{#if shortcutsOpen}
+					<div
+						class="st-shortcuts-popover"
+						data-testid="studio-shortcuts-popover"
+						role="dialog"
+						aria-label="Keyboard shortcuts and smart editing"
+					>
+						<div class="st-shortcuts-header">
+							<span>Shortcuts &amp; Auto-Pair</span>
+							<button
+								type="button"
+								class="st-shortcuts-close"
+								aria-label="Close shortcuts help"
+								onclick={() => {
+									shortcutsOpen = false;
+								}}
+							>
+								×
+							</button>
+						</div>
+
+						<div class="st-shortcuts-body">
+							{#each groupedShortcuts as section (section.group)}
+								<div class="st-help-section">
+									<div class="st-help-section-title">{section.group}</div>
+									<div class="st-shortcut-rows">
+										{#each section.items as item (item.keys + item.label)}
+											<div class="st-shortcut-row">
+												<span class="st-shortcut-label">{item.label}</span>
+												<kbd class="st-shortcut-kbd">
+													{formatShortcutLabel(item.keys)}
+												</kbd>
+											</div>
+										{/each}
+									</div>
+								</div>
+							{/each}
+
+							<div class="st-help-section st-help-section-autopair">
+								<div class="st-help-section-title">
+									Smart Auto-Pair &amp; Editing
+								</div>
+								<div class="st-autopair-rows">
+									{#each AUTO_PAIR_HINTS as hint (hint.trigger)}
+										<div class="st-autopair-row">
+											<div class="st-autopair-top">
+												<code class="st-autopair-trigger">{hint.trigger}</code>
+												<span class="st-autopair-arrow" aria-hidden="true">
+													→
+												</span>
+												<code class="st-autopair-result">{hint.result}</code>
+											</div>
+											<div class="st-autopair-desc">{hint.description}</div>
+										</div>
+									{/each}
+								</div>
+							</div>
+						</div>
+					</div>
+				{/if}
+			</div>
 		</div>
 	</div>
 
@@ -874,6 +1378,16 @@ $effect(() => {
 
 	<div bind:this={editorHostEl} class="st-cm-host"></div>
 
+	<div class="st-editor-footer" data-testid="studio-editor-footer">
+		<span class="st-slash-hint">
+			Type <kbd>/</kbd> for commands · English &amp; 中文
+		</span>
+		<span class="st-editor-stats" data-testid="studio-editor-stats">
+			{docStats.words.toLocaleString()} words · {docStats.chars.toLocaleString()}
+			chars
+		</span>
+	</div>
+
 	{#if isDraggingOver}
 		<div class="st-drop-overlay" aria-hidden="true">
 			<div class="st-drop-card">
@@ -897,17 +1411,19 @@ $effect(() => {
 			aria-label="Insert Markdown block"
 		>
 			<div class="st-slash-header">
-				<span>Blocks</span>
+				<span>Commands</span>
 				{#if slashMatch.query}
 					<span class="st-slash-query">/{slashMatch.query}</span>
+				{:else}
+					<span class="st-slash-count">{displayedSlashCommands.length}</span>
 				{/if}
 			</div>
 
-			{#if filteredSlashCommands.length === 0}
+			{#if displayedSlashCommands.length === 0}
 				<div class="st-slash-empty">No matching commands</div>
-			{:else}
+			{:else if isSlashFiltering}
 				<div class="st-slash-list">
-					{#each filteredSlashCommands as cmd, idx (cmd.id)}
+					{#each displayedSlashCommands as cmd, idx (cmd.id)}
 						<button
 							type="button"
 							class="st-slash-item"
@@ -926,7 +1442,46 @@ $effect(() => {
 								<span class="st-slash-label">{cmd.label}</span>
 								<span class="st-slash-desc">{cmd.description}</span>
 							</span>
+							{#if cmd.shortcut}
+								<kbd class="st-slash-shortcut">
+									{formatShortcutLabel(cmd.shortcut)}
+								</kbd>
+							{/if}
 						</button>
+					{/each}
+				</div>
+			{:else}
+				<div class="st-slash-list">
+					{#each groupedSlashSections as section (section.group)}
+						<div class="st-slash-group-header" role="presentation">
+							{section.group}
+						</div>
+						{#each section.items as entry (entry.cmd.id)}
+							<button
+								type="button"
+								class="st-slash-item"
+								class:is-active={entry.index === slashActiveIndex}
+								data-slash-id={entry.cmd.id}
+								role="option"
+								aria-selected={entry.index === slashActiveIndex}
+								onmousedown={(e) => e.preventDefault()}
+								onmouseenter={() => {
+									slashActiveIndex = entry.index;
+								}}
+								onclick={() => executeSlashCommand(entry.cmd)}
+							>
+								<span class="st-slash-badge">{entry.cmd.badge}</span>
+								<span class="st-slash-meta">
+									<span class="st-slash-label">{entry.cmd.label}</span>
+									<span class="st-slash-desc">{entry.cmd.description}</span>
+								</span>
+								{#if entry.cmd.shortcut}
+									<kbd class="st-slash-shortcut">
+										{formatShortcutLabel(entry.cmd.shortcut)}
+									</kbd>
+								{/if}
+							</button>
+						{/each}
 					{/each}
 				</div>
 			{/if}
@@ -951,11 +1506,11 @@ $effect(() => {
 	.st-toolbar {
 		position: sticky;
 		top: 0;
-		z-index: 10;
+		z-index: 15;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 4px;
+		gap: 3px;
 		padding: 6px 0;
 		margin-bottom: 4px;
 		background: var(--st-bg);
@@ -965,13 +1520,13 @@ $effect(() => {
 	.st-toolbar-group {
 		display: inline-flex;
 		align-items: center;
-		gap: 2px;
+		gap: 1px;
 	}
 
 	.st-toolbar-sep {
 		width: 1px;
-		height: 16px;
-		margin: 0 4px;
+		height: 15px;
+		margin: 0 3px;
 		background: var(--st-border);
 		flex-shrink: 0;
 	}
@@ -980,10 +1535,10 @@ $effect(() => {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		gap: 5px;
-		height: 26px;
-		min-width: 26px;
-		padding: 0 7px;
+		gap: 4px;
+		height: 25px;
+		min-width: 25px;
+		padding: 0 6px;
 		border: none;
 		border-radius: var(--st-radius-sm);
 		background: transparent;
@@ -998,7 +1553,8 @@ $effect(() => {
 			color 120ms ease;
 	}
 
-	.st-tb-btn:hover:not(:disabled) {
+	.st-tb-btn:hover:not(:disabled),
+	.st-tb-btn.is-open {
 		background: var(--st-bg-hover);
 		color: var(--st-text);
 	}
@@ -1022,6 +1578,10 @@ $effect(() => {
 		font-size: 13px;
 	}
 
+	.st-tb-strike {
+		text-decoration: line-through;
+	}
+
 	.st-tb-mono {
 		font-family: var(--st-font-mono);
 		font-size: 11px;
@@ -1033,28 +1593,299 @@ $effect(() => {
 		flex-shrink: 0;
 	}
 
+	.st-tb-caret {
+		width: 11px;
+		height: 11px;
+		opacity: 0.7;
+	}
+
 	.st-toolbar-status {
 		margin-left: auto;
 		display: inline-flex;
 		align-items: center;
-		padding-left: 8px;
+		gap: 6px;
+		padding-left: 6px;
 	}
 
-	.st-slash-hint {
-		font-size: 11.5px;
-		color: var(--st-text-faint);
-		user-select: none;
+	.st-popover-anchor {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
 	}
 
-	.st-slash-hint kbd {
-		display: inline-block;
-		padding: 0 4px;
+	.st-help-btn {
+		width: 24px;
+		min-width: 24px;
+		height: 24px;
+		padding: 0;
 		border: 1px solid var(--st-border);
-		border-radius: 3px;
-		background: var(--st-bg-subtle);
+		border-radius: 999px;
+		font-size: 11.5px;
+		font-weight: 600;
+		color: var(--st-text-muted);
+	}
+
+	.st-help-btn:hover:not(:disabled),
+	.st-help-btn.is-open {
+		border-color: var(--st-border-strong);
+		color: var(--st-text);
+	}
+
+	.st-callout-popover {
+		position: absolute;
+		top: calc(100% + 6px);
+		left: 0;
+		z-index: 35;
+		width: 224px;
+		padding: 4px;
+		border: 1px solid var(--st-border-strong);
+		border-radius: var(--st-radius-md);
+		background: var(--st-surface-elevated);
+		box-shadow: var(--st-shadow-md);
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+
+	.st-popover-title {
+		padding: 5px 8px 4px;
+		font-size: 10.5px;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--st-text-faint);
+	}
+
+	.st-callout-option {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		padding: 6px 8px;
+		border: none;
+		border-radius: var(--st-radius-sm);
+		background: transparent;
+		text-align: left;
+		cursor: pointer;
+		transition: background-color 100ms ease;
+	}
+
+	.st-callout-option:hover {
+		background: var(--st-bg-hover);
+	}
+
+	.st-callout-badge {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		height: 22px;
+		border-radius: var(--st-radius-sm);
 		font-family: var(--st-font-mono);
 		font-size: 11px;
+		font-weight: 700;
+		flex-shrink: 0;
+	}
+
+	.st-callout-badge.is-info {
+		background: var(--st-accent-soft);
+		color: var(--st-accent);
+	}
+
+	.st-callout-badge.is-success {
+		background: color-mix(in srgb, var(--st-success) 14%, transparent);
+		color: var(--st-success);
+	}
+
+	.st-callout-badge.is-accent {
+		background: color-mix(in srgb, #8957e5 15%, transparent);
+		color: #8957e5;
+	}
+
+	.st-callout-badge.is-warning {
+		background: color-mix(in srgb, var(--st-warning) 15%, transparent);
+		color: var(--st-warning);
+	}
+
+	.st-callout-badge.is-danger {
+		background: var(--st-danger-soft);
+		color: var(--st-danger);
+	}
+
+	.st-callout-copy {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+
+	.st-callout-label {
+		font-size: 12.5px;
+		font-weight: 500;
+		color: var(--st-text);
+		line-height: 1.2;
+	}
+
+	.st-callout-hint {
+		font-size: 11px;
 		color: var(--st-text-muted);
+		line-height: 1.25;
+	}
+
+	.st-shortcuts-popover {
+		position: absolute;
+		top: calc(100% + 6px);
+		right: 0;
+		z-index: 35;
+		width: 380px;
+		max-width: min(380px, calc(100vw - 32px));
+		max-height: 460px;
+		display: flex;
+		flex-direction: column;
+		border: 1px solid var(--st-border-strong);
+		border-radius: var(--st-radius-md);
+		background: var(--st-surface-elevated);
+		box-shadow: var(--st-shadow-md);
+		overflow: hidden;
+	}
+
+	.st-shortcuts-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 8px 12px;
+		border-bottom: 1px solid var(--st-border);
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--st-text);
+		background: var(--st-bg-subtle);
+	}
+
+	.st-shortcuts-close {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		height: 22px;
+		border-radius: var(--st-radius-sm);
+		color: var(--st-text-muted);
+		font-size: 16px;
+		line-height: 1;
+	}
+
+	.st-shortcuts-close:hover {
+		background: var(--st-bg-hover);
+		color: var(--st-text);
+	}
+
+	.st-shortcuts-body {
+		overflow-y: auto;
+		padding: 8px 12px 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.st-help-section {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.st-help-section-autopair {
+		padding-top: 8px;
+		border-top: 1px solid var(--st-border);
+	}
+
+	.st-help-section-title {
+		font-size: 10.5px;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--st-text-faint);
+		margin-bottom: 2px;
+	}
+
+	.st-shortcut-rows {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+	}
+
+	.st-shortcut-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 3px 0;
+		font-size: 12px;
+	}
+
+	.st-shortcut-label {
+		color: var(--st-text);
+	}
+
+	.st-shortcut-kbd {
+		flex-shrink: 0;
+		padding: 1px 6px;
+		border: 1px solid var(--st-border);
+		border-radius: 4px;
+		background: var(--st-bg-subtle);
+		font-family: var(--st-font-mono);
+		font-size: 10.5px;
+		color: var(--st-text-muted);
+		white-space: nowrap;
+	}
+
+	.st-autopair-rows {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.st-autopair-row {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 4px 6px;
+		border-radius: var(--st-radius-sm);
+		background: var(--st-bg-subtle);
+	}
+
+	.st-autopair-top {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		flex-wrap: wrap;
+	}
+
+	.st-autopair-trigger,
+	.st-autopair-result {
+		font-family: var(--st-font-mono);
+		font-size: 11px;
+		padding: 0 4px;
+		border-radius: 3px;
+	}
+
+	.st-autopair-trigger {
+		background: var(--st-bg-hover);
+		color: var(--st-text);
+		font-weight: 600;
+	}
+
+	.st-autopair-arrow {
+		font-size: 11px;
+		color: var(--st-text-faint);
+	}
+
+	.st-autopair-result {
+		color: var(--st-accent);
+		background: var(--st-accent-soft);
+	}
+
+	.st-autopair-desc {
+		font-size: 11px;
+		color: var(--st-text-muted);
+		line-height: 1.35;
 	}
 
 	.st-upload-badge {
@@ -1130,6 +1961,35 @@ $effect(() => {
 		min-height: 420px;
 	}
 
+	.st-editor-footer {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 8px 2px 2px;
+		margin-top: 8px;
+		border-top: 1px solid var(--st-border);
+		font-size: 11.5px;
+		color: var(--st-text-faint);
+		user-select: none;
+	}
+
+	.st-slash-hint kbd {
+		display: inline-block;
+		padding: 0 4px;
+		border: 1px solid var(--st-border);
+		border-radius: 3px;
+		background: var(--st-bg-subtle);
+		font-family: var(--st-font-mono);
+		font-size: 10.5px;
+		color: var(--st-text-muted);
+	}
+
+	.st-editor-stats {
+		font-variant-numeric: tabular-nums;
+		color: var(--st-text-faint);
+	}
+
 	.st-drop-overlay {
 		position: absolute;
 		inset: 40px 0 0 0;
@@ -1170,8 +2030,8 @@ $effect(() => {
 	.st-slash-menu {
 		position: absolute;
 		z-index: 30;
-		width: 288px;
-		max-height: 312px;
+		width: 324px;
+		max-height: 344px;
 		display: flex;
 		flex-direction: column;
 		border: 1px solid var(--st-border-strong);
@@ -1205,6 +2065,12 @@ $effect(() => {
 		color: var(--st-accent);
 	}
 
+	.st-slash-count {
+		font-family: var(--st-font-mono);
+		font-size: 10.5px;
+		color: var(--st-text-faint);
+	}
+
 	.st-slash-list {
 		overflow-y: auto;
 		padding: 4px;
@@ -1213,12 +2079,28 @@ $effect(() => {
 		gap: 1px;
 	}
 
+	.st-slash-group-header {
+		padding: 6px 8px 3px;
+		font-size: 10px;
+		font-weight: 600;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--st-text-faint);
+		user-select: none;
+	}
+
+	.st-slash-group-header:not(:first-child) {
+		margin-top: 4px;
+		padding-top: 7px;
+		border-top: 1px solid var(--st-border);
+	}
+
 	.st-slash-item {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 9px;
 		width: 100%;
-		padding: 6px 8px;
+		padding: 5px 8px;
 		border: none;
 		border-radius: var(--st-radius-sm);
 		background: transparent;
@@ -1250,31 +2132,44 @@ $effect(() => {
 		background: var(--st-bg-subtle);
 		color: var(--st-text-muted);
 		font-family: var(--st-font-mono);
-		font-size: 11px;
+		font-size: 10.5px;
 		font-weight: 600;
 	}
 
 	.st-slash-meta {
 		display: flex;
 		flex-direction: column;
+		flex: 1 1 auto;
 		min-width: 0;
 		gap: 1px;
 	}
 
 	.st-slash-label {
-		font-size: 13px;
+		font-size: 12.5px;
 		font-weight: 500;
 		color: var(--st-text);
 		line-height: 1.25;
 	}
 
 	.st-slash-desc {
-		font-size: 11.5px;
+		font-size: 11px;
 		color: var(--st-text-muted);
 		line-height: 1.25;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	.st-slash-shortcut {
+		flex-shrink: 0;
+		padding: 1px 5px;
+		border: 1px solid var(--st-border);
+		border-radius: 3px;
+		background: var(--st-bg-subtle);
+		font-family: var(--st-font-mono);
+		font-size: 10px;
+		color: var(--st-text-faint);
+		white-space: nowrap;
 	}
 
 	.st-slash-empty {
