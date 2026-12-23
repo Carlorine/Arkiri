@@ -22,8 +22,8 @@
 		"@codemirror/state": "^6.5.2",
 		"@codemirror/view": "^6.36.5",
 		"@lezer/highlight": "^1.2.1",
-		"sharp": "^0.34.5",
-		"yaml": "^2.8.2"
+		"sharp": "^0.35.6",
+		"yaml": "^2.9.1"
 	},
 	"devDependencies": {}
 }
