@@ -144,6 +144,24 @@ async function dirContainsMarkdownFile(dirPath: string): Promise<boolean> {
 	return false;
 }
 
+async function unlinkMarkdownFilesRecursively(dirPath: string): Promise<void> {
+	let entries: import("node:fs").Dirent[];
+	try {
+		entries = await fs.readdir(dirPath, { withFileTypes: true });
+	} catch {
+		return;
+	}
+
+	for (const entry of entries) {
+		const fullPath = path.join(dirPath, entry.name);
+		if (entry.isDirectory()) {
+			await unlinkMarkdownFilesRecursively(fullPath);
+		} else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+			await fs.unlink(fullPath).catch(() => {});
+		}
+	}
+}
+
 function assertWithinDir(parentDir: string, candidatePath: string): string {
 	const resolvedParent = path.resolve(parentDir);
 	const resolvedTarget = path.resolve(candidatePath);
@@ -510,20 +528,43 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 
 		await walkDir(collectionDir, []);
 
-		const items = await Promise.all(
+		const parsedEntries = await Promise.all(
 			locations.map(async (location) => {
-				const raw = await fs.readFile(location.absPath, "utf8");
-				const { frontmatter } = parseMarkdownDocument(raw);
-				const parentId = findNearestParentIdInSet(location.slug, seenSlugs);
-				return buildItemSummary(
-					config,
-					this.contentRoot,
-					location,
-					frontmatter,
-					parentId,
-				);
+				try {
+					const raw = await fs.readFile(location.absPath, "utf8");
+					const { frontmatter } = parseMarkdownDocument(raw);
+					return { location, frontmatter };
+				} catch (error) {
+					const relPath = toPosixRelativePath(
+						this.contentRoot,
+						location.absPath,
+					);
+					const reason = error instanceof Error ? error.message : String(error);
+					console.warn(
+						`[@arkiri/studio] Skipping invalid document "${relPath}" in collection "${config.name}": ${reason}`,
+					);
+					return null;
+				}
 			}),
 		);
+
+		const validEntries = parsedEntries.filter(
+			(entry): entry is NonNullable<typeof entry> => entry !== null,
+		);
+		const validSlugs = new Set(
+			validEntries.map((entry) => entry.location.slug),
+		);
+
+		const items = validEntries.map(({ location, frontmatter }) => {
+			const parentId = findNearestParentIdInSet(location.slug, validSlugs);
+			return buildItemSummary(
+				config,
+				this.contentRoot,
+				location,
+				frontmatter,
+				parentId,
+			);
+		});
 
 		items.sort((a, b) => {
 			if (a.published !== b.published) {
@@ -727,6 +768,9 @@ export class LocalFsStorageAdapter implements StorageAdapter {
 
 		if (location.isBundle) {
 			const safeBundleDir = assertWithinDir(collectionDir, location.itemDir);
+			// Remove Markdown importers before colocated images so Vite/Astro's
+			// deleted-asset guard always sees the importer absent on asset unlink.
+			await unlinkMarkdownFilesRecursively(safeBundleDir);
 			await fs.rm(safeBundleDir, { recursive: true, force: false });
 		} else {
 			const safeFilePath = assertWithinDir(collectionDir, location.absPath);

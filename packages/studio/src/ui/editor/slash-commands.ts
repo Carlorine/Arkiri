@@ -6,7 +6,8 @@ export type SlashCommandGroup =
 	| "Callout"
 	| "Code & Math"
 	| "Blocks"
-	| "Media";
+	| "Media"
+	| "View";
 
 export const SLASH_GROUP_ORDER: readonly SlashCommandGroup[] = [
 	"Basic",
@@ -15,6 +16,7 @@ export const SLASH_GROUP_ORDER: readonly SlashCommandGroup[] = [
 	"Code & Math",
 	"Blocks",
 	"Media",
+	"View",
 ];
 
 export type SlashDynamicCommandId =
@@ -25,7 +27,9 @@ export type SlashDynamicCommandId =
 	| "image-url"
 	| "details"
 	| "table-2x2"
-	| "table-3x2";
+	| "table-3x2"
+	| "view-live"
+	| "view-source";
 
 export interface SlashCommandItem {
 	readonly id: string;
@@ -506,6 +510,39 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
 		action: "command",
 		commandId: "image-url",
 	},
+
+	// View
+	{
+		id: "live",
+		label: "Live Preview Mode",
+		description:
+			"Obsidian-style inline & block rendering (cursor reveals raw syntax)",
+		badge: "LIVE",
+		group: "View",
+		shortcut: "Mod+Shift+E",
+		aliases: [
+			"live",
+			"live-preview",
+			"preview-mode",
+			"obsidian",
+			"实时预览",
+			"预览模式",
+		],
+		action: "command",
+		commandId: "view-live",
+	},
+	{
+		id: "source",
+		label: "Pure Source Mode",
+		description:
+			"Uniform monospace Markdown source without rendered formatting",
+		badge: "SRC",
+		group: "View",
+		shortcut: "Mod+Shift+E",
+		aliases: ["source", "raw", "plain", "mono", "源码", "纯源码", "源码模式"],
+		action: "command",
+		commandId: "view-source",
+	},
 ];
 
 export const EDITOR_SHORTCUTS: readonly EditorShortcutItem[] = [
@@ -552,6 +589,11 @@ export const EDITOR_SHORTCUTS: readonly EditorShortcutItem[] = [
 	{
 		keys: "Mod+Shift+D",
 		label: "Duplicate Line Down",
+		group: "Blocks & Editing",
+	},
+	{
+		keys: "Mod+Shift+E",
+		label: "Toggle Source / Live Preview",
 		group: "Blocks & Editing",
 	},
 	{ keys: "Mod+S", label: "Save & Refresh Preview", group: "Blocks & Editing" },

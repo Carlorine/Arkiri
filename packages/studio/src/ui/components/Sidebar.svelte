@@ -540,7 +540,7 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 	<div class="st-sidebar-header">
 		<div class="st-brand">
 			<span class="st-brand-mark" aria-hidden="true">
-				<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+				<svg width="18" height="18" viewBox="0 0 16 16" fill="none">
 					<rect
 						x="1.5"
 						y="1.5"
@@ -569,7 +569,7 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 			onclick={oncreate}
 			title="Create new item"
 		>
-			<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+			<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 				<path
 					d="M8 3.25V12.75M3.25 8H12.75"
 					stroke="currentColor"
@@ -1173,12 +1173,12 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 }
 
 .st-sidebar-header {
-	height: 44px;
-	padding: 0 10px;
+	height: 50px;
+	padding: 0 12px;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 6px;
+	gap: 8px;
 	border-bottom: 1px solid var(--st-border);
 	flex-shrink: 0;
 	min-width: 0;
@@ -1188,7 +1188,7 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 .st-brand {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 7px;
 	min-width: 0;
 	color: var(--st-text);
 }
@@ -1202,7 +1202,7 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 }
 
 .st-brand-title {
-	font-size: 13px;
+	font-size: 15px;
 	font-weight: 600;
 	letter-spacing: -0.01em;
 	white-space: nowrap;
@@ -1213,15 +1213,15 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 .st-new-btn {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
-	height: 26px;
-	padding: 0 8px;
+	gap: 5px;
+	height: 30px;
+	padding: 0 10px;
 	border: 1px solid var(--st-border-strong);
 	border-radius: var(--st-radius-sm);
 	background: var(--st-surface);
 	color: var(--st-text);
 	font-family: var(--st-font-sans);
-	font-size: 12px;
+	font-size: 13.5px;
 	font-weight: 500;
 	cursor: pointer;
 	transition: background-color 120ms ease, border-color 120ms ease;
@@ -1239,9 +1239,8 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 }
 
 .st-collections {
-	display: grid;
-	grid-auto-flow: column;
-	grid-auto-columns: minmax(0, 1fr);
+	display: flex;
+	align-items: center;
 	gap: 2px;
 	padding: 6px 8px;
 	flex-shrink: 0;
@@ -1250,8 +1249,10 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 }
 
 .st-col-tab {
+	flex: 1 1 auto;
+	min-width: 0;
 	height: 27px;
-	padding: 0 3px;
+	padding: 0 5px;
 	border: none;
 	border-radius: var(--st-radius-sm);
 	background: transparent;
@@ -1259,6 +1260,7 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 	font-family: var(--st-font-sans);
 	font-size: 11.5px;
 	font-weight: 500;
+	text-align: center;
 	cursor: pointer;
 	white-space: nowrap;
 	overflow: hidden;
@@ -1825,5 +1827,24 @@ function handleOpenInNewTab(item: StudioItemSummary) {
 
 .st-empty-action:hover {
 	background: var(--st-bg-hover);
+}
+
+@media (max-width: 1024px) {
+	.st-sidebar {
+		position: absolute;
+		top: 50px;
+		left: 0;
+		bottom: 0;
+		height: auto;
+		z-index: 40;
+		width: min(85vw, 300px) !important;
+		min-width: 0;
+		max-width: 100vw;
+		box-shadow: var(--st-shadow-md);
+	}
+
+	.st-sidebar-resizer {
+		display: none;
+	}
 }
 </style>

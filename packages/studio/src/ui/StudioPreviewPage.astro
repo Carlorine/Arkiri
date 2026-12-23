@@ -1,0 +1,654 @@
+---
+// @ts-expect-error -- Virtual module provided by @arkiri/studio Vite plugin in dev mode.
+import "virtual:arkiri-studio/preview-styles";
+---
+
+<!doctype html>
+<html
+	lang="en"
+	style="font-size: 20px"
+	data-studio-preview="1"
+	data-ef-accent="yellow"
+	data-ef-paper="neutral"
+	data-ef-cut="standard"
+	data-ef-ground="contours"
+	data-ef-density="standard"
+	data-ef-motion="full"
+>
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="robots" content="noindex, nofollow" />
+		<title>Arkiri Studio Live Preview</title>
+		<script is:inline>
+			(() => {
+				try {
+					const saved = window.localStorage.getItem("arkiri-studio-theme");
+					document.documentElement.classList.toggle("dark", saved === "dark");
+				} catch {
+					// Ignore storage restrictions.
+				}
+			})();
+		</script>
+	</head>
+	<body class="ef ef-contours sp-body">
+		<main class="sp-shell">
+			<article class="ef-sheet post-sheet" id="sp-article" hidden>
+				<header class="post-header">
+					<p class="ids" id="sp-ids">
+						<span class="ef-tag sp-draft-tag" id="sp-draft-badge" hidden>DRAFT</span>
+						<span class="ef-tag is-current" id="sp-collection-badge" hidden></span>
+						<span class="ef-kv" id="sp-category-kv" hidden>
+							<span id="sp-category-key">Category</span>
+							<span id="sp-category-val"></span>
+						</span>
+						<span class="ef-kv" id="sp-status-kv" hidden>
+							<span>Status</span>
+							<span id="sp-status-val"></span>
+						</span>
+					</p>
+
+					<h1 class="ef-read post-title" id="sp-title"></h1>
+
+					<div class="sp-meta-row" id="sp-meta" hidden>
+						<span class="sp-meta-item" id="sp-published-wrap" hidden>
+							<span class="sp-meta-label">Published</span>
+							<time id="sp-published"></time>
+						</span>
+						<span class="sp-meta-item" id="sp-updated-wrap" hidden>
+							<span class="sp-meta-label">Updated</span>
+							<time id="sp-updated"></time>
+						</span>
+						<span class="sp-meta-item" id="sp-reading-wrap" hidden>
+							<span id="sp-reading"></span>
+						</span>
+					</div>
+
+					<div class="sp-tags" id="sp-tags" hidden></div>
+
+					<div class="sp-ext-links" id="sp-ext-links" hidden></div>
+
+					<p class="ef-lede ef-read post-lede" id="sp-description" hidden></p>
+
+					<div class="ef-tri" aria-hidden="true"><i></i><i></i><i></i></div>
+				</header>
+
+				<div class="post-cover" id="sp-cover-wrap" hidden>
+					<img id="sp-cover-img" alt="" />
+				</div>
+
+				<div
+					class="custom-md post-prose ef-prose ef-in-power"
+					id="sp-content"
+				></div>
+			</article>
+
+			<div class="sp-placeholder" id="sp-placeholder">
+				<p class="sp-placeholder-title">Live Preview</p>
+				<p class="sp-placeholder-sub">Waiting for document content…</p>
+			</div>
+		</main>
+
+		<script is:inline>
+			(() => {
+				const articleEl = document.getElementById("sp-article");
+				const placeholderEl = document.getElementById("sp-placeholder");
+				const draftBadgeEl = document.getElementById("sp-draft-badge");
+				const collectionBadgeEl = document.getElementById("sp-collection-badge");
+				const categoryKvEl = document.getElementById("sp-category-kv");
+				const categoryKeyEl = document.getElementById("sp-category-key");
+				const categoryValEl = document.getElementById("sp-category-val");
+				const statusKvEl = document.getElementById("sp-status-kv");
+				const statusValEl = document.getElementById("sp-status-val");
+				const titleEl = document.getElementById("sp-title");
+				const metaEl = document.getElementById("sp-meta");
+				const publishedWrapEl = document.getElementById("sp-published-wrap");
+				const publishedEl = document.getElementById("sp-published");
+				const updatedWrapEl = document.getElementById("sp-updated-wrap");
+				const updatedEl = document.getElementById("sp-updated");
+				const readingWrapEl = document.getElementById("sp-reading-wrap");
+				const readingEl = document.getElementById("sp-reading");
+				const tagsEl = document.getElementById("sp-tags");
+				const extLinksEl = document.getElementById("sp-ext-links");
+				const descEl = document.getElementById("sp-description");
+				const coverWrapEl = document.getElementById("sp-cover-wrap");
+				const coverImgEl = document.getElementById("sp-cover-img");
+				const contentEl = document.getElementById("sp-content");
+
+				let currentItemKey = "";
+				let currentCoverSrc = "";
+				const hoistedStyles = new Set();
+				const hoistedScripts = new Set();
+
+				function applyTheme(theme) {
+					if (theme === "dark" || theme === "light") {
+						document.documentElement.classList.toggle("dark", theme === "dark");
+					}
+				}
+
+				function hoistAssetsAndSanitize(container) {
+					const links = Array.from(
+						container.querySelectorAll('link[rel="stylesheet"][href]'),
+					);
+					for (const link of links) {
+						const href = link.getAttribute("href");
+						if (href && !hoistedStyles.has(href)) {
+							hoistedStyles.add(href);
+							const headLink = document.createElement("link");
+							headLink.rel = "stylesheet";
+							headLink.href = href;
+							document.head.appendChild(headLink);
+						}
+						link.remove();
+					}
+
+					const scripts = Array.from(container.querySelectorAll("script[src]"));
+					for (const script of scripts) {
+						const src = script.getAttribute("src");
+						if (src && !hoistedScripts.has(src)) {
+							hoistedScripts.add(src);
+							const headScript = document.createElement("script");
+							const type = script.getAttribute("type");
+							if (type) headScript.type = type;
+							headScript.src = src;
+							document.head.appendChild(headScript);
+						}
+						script.remove();
+					}
+
+					const inlineStyles = Array.from(container.querySelectorAll("style"));
+					for (const styleEl of inlineStyles) {
+						const cssText = styleEl.textContent || "";
+						if (cssText.length > 0 && !hoistedStyles.has(cssText)) {
+							hoistedStyles.add(cssText);
+							const headStyle = document.createElement("style");
+							headStyle.textContent = cssText;
+							document.head.appendChild(headStyle);
+						}
+						styleEl.remove();
+					}
+
+					const katexDisplays = Array.from(
+						container.querySelectorAll(".katex-display"),
+					);
+					for (const display of katexDisplays) {
+						if (!display.parentElement?.classList.contains("katex-display-container")) {
+							const wrapper = document.createElement("div");
+							wrapper.className = "katex-display-container";
+							wrapper.setAttribute("tabindex", "0");
+							display.parentNode?.insertBefore(wrapper, display);
+							wrapper.appendChild(display);
+						}
+					}
+				}
+
+				function renderExternalLinks(fm) {
+					if (!extLinksEl) return;
+					extLinksEl.textContent = "";
+					const candidates = [
+						{ label: "URL", value: fm.url },
+						{ label: "Repo", value: fm.repo },
+						{ label: "Demo", value: fm.demo },
+					].filter(
+						(entry) =>
+							typeof entry.value === "string" &&
+							(entry.value.startsWith("http://") ||
+								entry.value.startsWith("https://")),
+					);
+
+					if (candidates.length === 0) {
+						extLinksEl.hidden = true;
+						return;
+					}
+
+					for (const entry of candidates) {
+						const a = document.createElement("a");
+						a.className = "ef-kv sp-ext-link";
+						a.href = entry.value;
+						a.target = "_blank";
+						a.rel = "noopener noreferrer";
+						const keySpan = document.createElement("span");
+						keySpan.textContent = entry.label;
+						const valSpan = document.createElement("span");
+						valSpan.textContent = entry.value.replace(/^https?:\/\//, "");
+						a.appendChild(keySpan);
+						a.appendChild(valSpan);
+						extLinksEl.appendChild(a);
+					}
+					extLinksEl.hidden = false;
+				}
+
+				function applyUpdate(payload) {
+					if (!payload || typeof payload !== "object") return;
+					applyTheme(payload.theme);
+
+					const nextItemKey = `${payload.collection || ""}/${payload.id || ""}`;
+					const isSameItem = nextItemKey === currentItemKey;
+					const savedScrollX = window.scrollX;
+					const savedScrollY = window.scrollY;
+					currentItemKey = nextItemKey;
+
+					if (
+						typeof payload.previewUrl === "string" &&
+						payload.previewUrl.startsWith("/") &&
+						!payload.previewUrl.startsWith("//") &&
+						window.location.pathname !== payload.previewUrl
+					) {
+						try {
+							window.history.replaceState(null, "", payload.previewUrl);
+						} catch {
+							// Ignore history API restrictions.
+						}
+					}
+
+					const fm =
+						payload.frontmatter && typeof payload.frontmatter === "object"
+							? payload.frontmatter
+							: {};
+
+					if (placeholderEl) placeholderEl.hidden = true;
+					if (articleEl) articleEl.hidden = false;
+
+					const title =
+						typeof fm.title === "string" && fm.title.trim().length > 0
+							? fm.title.trim()
+							: payload.id || "Untitled";
+					if (titleEl) titleEl.textContent = title;
+					document.title = `${title} · Arkiri Preview`;
+
+					if (typeof fm.lang === "string" && fm.lang.trim().length > 0) {
+						document.documentElement.lang = fm.lang.trim().replace("_", "-");
+					}
+
+					if (draftBadgeEl) {
+						draftBadgeEl.hidden = fm.draft !== true;
+					}
+
+					if (collectionBadgeEl) {
+						if (typeof payload.collection === "string" && payload.collection) {
+							collectionBadgeEl.textContent = payload.collection.toUpperCase();
+							collectionBadgeEl.hidden = false;
+						} else {
+							collectionBadgeEl.hidden = true;
+						}
+					}
+
+					if (categoryKvEl && categoryKeyEl && categoryValEl) {
+						const cat = typeof fm.category === "string" ? fm.category.trim() : "";
+						const grp = typeof fm.group === "string" ? fm.group.trim() : "";
+						if (cat) {
+							categoryKeyEl.textContent = "Category";
+							categoryValEl.textContent = cat;
+							categoryKvEl.hidden = false;
+						} else if (grp) {
+							categoryKeyEl.textContent = "Group";
+							categoryValEl.textContent = grp;
+							categoryKvEl.hidden = false;
+						} else {
+							categoryKvEl.hidden = true;
+						}
+					}
+
+					if (statusKvEl && statusValEl) {
+						const st = typeof fm.status === "string" ? fm.status.trim() : "";
+						if (st) {
+							statusValEl.textContent = st;
+							statusKvEl.hidden = false;
+						} else {
+							statusKvEl.hidden = true;
+						}
+					}
+
+					const published =
+						typeof fm.published === "string" ? fm.published.trim() : "";
+					const updated =
+						typeof fm.updated === "string" ? fm.updated.trim() : "";
+					const rt = payload.readingTime;
+					const readingLabel =
+						rt && typeof rt.words === "number"
+							? `${rt.words.toLocaleString()} words · ${rt.minutes || 1} min`
+							: "";
+
+					if (publishedWrapEl && publishedEl) {
+						publishedEl.textContent = published;
+						publishedWrapEl.hidden = published.length === 0;
+					}
+					if (updatedWrapEl && updatedEl) {
+						updatedEl.textContent = updated;
+						updatedWrapEl.hidden = updated.length === 0;
+					}
+					if (readingWrapEl && readingEl) {
+						readingEl.textContent = readingLabel;
+						readingWrapEl.hidden = readingLabel.length === 0;
+					}
+					if (metaEl) {
+						metaEl.hidden = !published && !updated && !readingLabel;
+					}
+
+					if (tagsEl) {
+						tagsEl.textContent = "";
+						const tags = Array.isArray(fm.tags)
+							? fm.tags.filter((t) => typeof t === "string" && t.trim().length > 0)
+							: [];
+						if (tags.length > 0) {
+							for (const tag of tags) {
+								const chip = document.createElement("span");
+								chip.className = "sp-tag-chip";
+								chip.textContent = `#${tag}`;
+								tagsEl.appendChild(chip);
+							}
+							tagsEl.hidden = false;
+						} else {
+							tagsEl.hidden = true;
+						}
+					}
+
+					renderExternalLinks(fm);
+
+					if (descEl) {
+						const desc =
+							typeof fm.description === "string" ? fm.description.trim() : "";
+						descEl.textContent = desc;
+						descEl.hidden = desc.length === 0;
+					}
+
+					if (coverWrapEl && coverImgEl) {
+						const nextCover =
+							typeof payload.coverUrl === "string" && payload.coverUrl.length > 0
+								? payload.coverUrl
+								: "";
+						if (nextCover) {
+							if (currentCoverSrc !== nextCover) {
+								currentCoverSrc = nextCover;
+								coverImgEl.setAttribute("src", nextCover);
+							}
+							coverImgEl.setAttribute("alt", title);
+							coverWrapEl.hidden = false;
+						} else {
+							currentCoverSrc = "";
+							coverImgEl.removeAttribute("src");
+							coverWrapEl.hidden = true;
+						}
+					}
+
+					if (contentEl) {
+						contentEl.innerHTML =
+							typeof payload.html === "string" ? payload.html : "";
+						hoistAssetsAndSanitize(contentEl);
+					}
+
+					if (isSameItem) {
+						window.scrollTo(savedScrollX, savedScrollY);
+						window.requestAnimationFrame(() => {
+							window.scrollTo(savedScrollX, savedScrollY);
+						});
+					} else {
+						window.scrollTo(0, 0);
+					}
+				}
+
+				document.addEventListener("click", (event) => {
+					const target = event.target;
+					if (!(target instanceof Element)) return;
+
+					const copyBtn = target.closest(".copy-btn");
+					if (copyBtn instanceof HTMLElement) {
+						const preEle = copyBtn.closest("pre");
+						const codeEle = preEle?.querySelector("code");
+						const code = Array.from(
+							codeEle?.querySelectorAll(".code:not(summary *)") ?? [],
+						)
+							.map((el) => el.textContent)
+							.map((t) => (t === "\n" ? "" : t))
+							.join("\n");
+						if (code) {
+							void navigator.clipboard?.writeText(code).catch(() => {});
+							copyBtn.classList.add("success");
+							window.setTimeout(() => copyBtn.classList.remove("success"), 1000);
+						}
+						return;
+					}
+
+					const link = target.closest("a[href]");
+					if (link instanceof HTMLAnchorElement) {
+						const href = link.getAttribute("href") || "";
+						if (href.startsWith("#")) {
+							event.preventDefault();
+							const anchorId = decodeURIComponent(href.slice(1));
+							const dest = document.getElementById(anchorId);
+							dest?.scrollIntoView({ behavior: "smooth", block: "start" });
+						} else if (href.length > 0) {
+							event.preventDefault();
+							window.open(href, "_blank", "noopener,noreferrer");
+						}
+					}
+				});
+
+				window.addEventListener("message", (event) => {
+					if (event.origin !== window.location.origin) return;
+					const data = event.data;
+					if (!data || typeof data !== "object") return;
+					if (data.type === "studio-preview-theme") {
+						applyTheme(data.theme);
+					} else if (data.type === "studio-preview-update") {
+						applyUpdate(data);
+					}
+				});
+
+				window.parent?.postMessage(
+					{ type: "studio-preview-ready" },
+					window.location.origin,
+				);
+			})();
+		</script>
+
+		<script>
+			interface ViteFullReloadPayload {
+				type?: string;
+				path?: string;
+			}
+
+			interface ViteHotContext {
+				on: (
+					event: string,
+					cb: (payload: ViteFullReloadPayload | undefined) => void,
+				) => void;
+			}
+
+			const viteHot = (import.meta as ImportMeta & { hot?: ViteHotContext }).hot;
+			viteHot?.on("vite:beforeFullReload", (payload) => {
+				if (payload && typeof payload === "object") {
+					payload.path = "/__studio-ignore-reload.html";
+				}
+			});
+		</script>
+
+		<style is:global>
+			[hidden] {
+				display: none !important;
+			}
+
+			.sp-body {
+				margin: 0;
+				min-height: 100vh;
+				background: var(--ef-paper, #f4f4f2);
+				color: var(--ef-ink, #141414);
+			}
+
+			.sp-shell {
+				max-width: 820px;
+				margin: 0 auto;
+				padding: 1.25rem 0.9rem 3.5rem;
+			}
+
+			.post-sheet {
+				--ef-t-body: 0.9rem;
+				--ef-t-h2: 1.3rem;
+				--ef-measure: 100%;
+				width: 100%;
+				max-width: none;
+				margin-inline: auto;
+				padding: 1.4rem 1.25rem 2.2rem;
+				background: var(--ef-panel, #ffffff);
+				border-right: 0;
+			}
+
+			@media (min-width: 720px) {
+				.post-sheet {
+					padding: 1.75rem 1.75rem 2.5rem;
+				}
+			}
+
+			.post-header {
+				display: grid;
+				gap: 0.95rem;
+			}
+
+			.post-header .ef-tri {
+				margin-top: 0.25rem;
+			}
+
+			.ids {
+				display: flex;
+				flex-wrap: wrap;
+				align-items: center;
+				gap: 0.45rem;
+				margin: 0;
+			}
+
+			.sp-draft-tag {
+				background: var(--ef-signal, #f5e027);
+				color: var(--ef-on-signal, #141414);
+				font-weight: 700;
+			}
+
+			.post-title {
+				margin: 0;
+				font-family: var(--ef-font-ui, sans-serif);
+				font-size: clamp(1.35rem, 3vw, 1.75rem);
+				font-weight: 700;
+				line-height: 1.38;
+				letter-spacing: -0.01em;
+				overflow-wrap: anywhere;
+			}
+
+			.sp-meta-row {
+				display: flex;
+				flex-wrap: wrap;
+				align-items: center;
+				gap: 0.5rem 1rem;
+				font-family: var(--ef-font-ui, sans-serif);
+				font-size: 0.72rem;
+				color: var(--ef-ink-2, #666);
+				font-variant-numeric: tabular-nums;
+			}
+
+			.sp-meta-item {
+				display: inline-flex;
+				align-items: center;
+				gap: 0.35rem;
+			}
+
+			.sp-meta-label {
+				opacity: 0.7;
+			}
+
+			.sp-tags {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 0.35rem;
+			}
+
+			.sp-tag-chip {
+				display: inline-flex;
+				align-items: center;
+				padding: 0.12rem 0.45rem;
+				background: var(--ef-chip, rgba(0, 0, 0, 0.05));
+				color: var(--ef-ink-2, #555);
+				font-family: var(--ef-font-ui, sans-serif);
+				font-size: 0.68rem;
+			}
+
+			.sp-ext-links {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 0.45rem;
+			}
+
+			.sp-ext-link {
+				text-decoration: none;
+				max-width: 100%;
+			}
+
+			.post-lede {
+				margin: 0;
+				font-size: 0.88rem;
+				line-height: 1.8;
+				color: var(--ef-ink-2, #666);
+			}
+
+			.post-cover {
+				margin: 1.4rem 0;
+				border: 1px solid var(--ef-rule, #e5e5e5);
+				overflow: hidden;
+			}
+
+			.post-cover img {
+				display: block;
+				width: 100%;
+				height: auto;
+				max-height: 360px;
+				object-fit: cover;
+			}
+
+			.post-sheet .post-prose {
+				margin-top: 1.5rem;
+			}
+
+			.post-sheet .custom-md h1 {
+				font-size: 1.5rem;
+			}
+
+			.post-sheet .custom-md h3 {
+				font-size: 1.1rem;
+			}
+
+			.post-sheet .custom-md :is(h4, h5, h6) {
+				font-size: 1rem;
+			}
+
+			.post-sheet .custom-md table {
+				font-size: 0.875rem;
+			}
+
+			.post-sheet .custom-md img {
+				max-width: 100%;
+				height: auto;
+			}
+
+			.sp-placeholder {
+				min-height: 50vh;
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				justify-content: center;
+				text-align: center;
+				gap: 0.35rem;
+				color: var(--ef-ink-2, #666);
+			}
+
+			.sp-placeholder-title {
+				margin: 0;
+				font-family: var(--ef-font-ui, sans-serif);
+				font-size: 0.85rem;
+				font-weight: 600;
+				color: var(--ef-ink, #141414);
+			}
+
+			.sp-placeholder-sub {
+				margin: 0;
+				font-size: 0.75rem;
+			}
+		</style>
+	</body>
+</html>

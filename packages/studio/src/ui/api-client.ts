@@ -49,6 +49,24 @@ export interface DeleteItemResponse {
 	id: string;
 }
 
+export interface RenderPreviewPayload {
+	collection: string;
+	id: string;
+	isBundle: boolean;
+	frontmatter: FrontmatterData;
+	body: string;
+}
+
+export interface RenderPreviewResponse {
+	html: string;
+	coverUrl: string | null;
+	readingTime: {
+		minutes: number;
+		words: number;
+	};
+	renderMs: number;
+}
+
 export class StudioApiClientError extends Error {
 	readonly status: number;
 	readonly code: string;
@@ -186,6 +204,20 @@ export function uploadMedia(
 	return requestJson<MediaUploadResult>(`${API_BASE}/media`, {
 		method: "POST",
 		body: formData,
+	});
+}
+
+export function renderPreview(
+	payload: RenderPreviewPayload,
+	signal?: AbortSignal,
+): Promise<RenderPreviewResponse> {
+	return requestJson<RenderPreviewResponse>(`${API_BASE}/preview`, {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+		},
+		body: JSON.stringify(payload),
+		signal,
 	});
 }
 

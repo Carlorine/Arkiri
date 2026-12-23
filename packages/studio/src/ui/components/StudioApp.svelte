@@ -1,7 +1,8 @@
 <script lang="ts">
-import { onMount } from "svelte";
+import { onMount, tick } from "svelte";
 import type {
 	MediaUploadResult,
+	StudioFieldDef,
 	StudioItemDetail,
 	StudioItemSummary,
 } from "../../types.ts";
@@ -24,6 +25,7 @@ import PropertiesPanel from "./PropertiesPanel.svelte";
 import Sidebar from "./Sidebar.svelte";
 
 type StudioTheme = "light" | "dark";
+type StudioEditorViewMode = "source" | "live";
 
 interface ToastMessage {
 	id: number;
@@ -33,7 +35,9 @@ interface ToastMessage {
 
 type PendingNavigation =
 	| { kind: "collection"; collection: string }
-	| { kind: "item"; item: StudioItemSummary };
+	| { kind: "item"; item: StudioItemSummary }
+	| { kind: "create"; parent: StudioItemSummary | null }
+	| { kind: "duplicate"; item: StudioItemSummary };
 
 interface ViteFullReloadPayload {
 	type?: string;
@@ -66,6 +70,7 @@ let loadingItem = $state(false);
 let saving = $state(false);
 
 const SIDEBAR_WIDTH_STORAGE_KEY = "arkiri-studio-sidebar-width";
+const VIEW_MODE_STORAGE_KEY = "arkiri-studio-view-mode";
 const MIN_SIDEBAR_WIDTH = 210;
 const DEFAULT_SIDEBAR_WIDTH = 260;
 const MAX_SIDEBAR_WIDTH = 480;
@@ -75,8 +80,12 @@ let sidebarWidth = $state(DEFAULT_SIDEBAR_WIDTH);
 let previewOpen = $state(true);
 let previewWidth = $state(440);
 let previewRefreshKey = $state(1);
+let suppressPreview = $state(false);
+let isCompactViewport = $state(false);
+let desktopPaneState = { sidebar: true, preview: true };
 
 let theme = $state<StudioTheme>("light");
+let editorViewMode = $state<StudioEditorViewMode>("source");
 let isMac = $state(true);
 
 let errorBanner = $state<string | null>(null);
@@ -101,7 +110,11 @@ const activeCollectionObj = $derived(
 );
 
 const currentSnapshot = $derived(
-	serializeDraftState(draftFrontmatter, draftBody),
+	serializeDraftState(
+		draftFrontmatter,
+		draftBody,
+		activeCollectionObj?.fields ?? [],
+	),
 );
 
 const isDirty = $derived(
@@ -121,6 +134,74 @@ const deleteDescendantCount = $derived.by(() => {
 	}
 	const prefix = `${target.slug}/`;
 	return items.filter((entry) => entry.slug.startsWith(prefix)).length;
+});
+
+const fieldSuggestions = $derived.by(() => {
+	const countMaps: Record<
+		"tags" | "category" | "group",
+		Map<string, { value: string; count: number; variants: Map<string, number> }>
+	> = {
+		tags: new Map(),
+		category: new Map(),
+		group: new Map(),
+	};
+
+	const recordValue = (
+		fieldName: "tags" | "category" | "group",
+		raw: string,
+	) => {
+		const trimmed = raw.trim();
+		if (trimmed.length === 0) {
+			return;
+		}
+		const key = trimmed.toLowerCase();
+		const map = countMaps[fieldName];
+		let entry = map.get(key);
+		if (!entry) {
+			entry = { value: trimmed, count: 0, variants: new Map() };
+			map.set(key, entry);
+		}
+		entry.count += 1;
+		const variantCount = (entry.variants.get(trimmed) ?? 0) + 1;
+		entry.variants.set(trimmed, variantCount);
+		const bestCount = entry.variants.get(entry.value) ?? 0;
+		if (variantCount > bestCount) {
+			entry.value = trimmed;
+		}
+	};
+
+	for (const item of items) {
+		if (item.tags) {
+			for (const tag of item.tags) {
+				recordValue("tags", tag);
+			}
+		}
+		if (item.category) {
+			recordValue("category", item.category);
+		}
+		if (item.group) {
+			recordValue("group", item.group);
+		}
+	}
+
+	const result: Record<string, Array<{ value: string; count: number }>> = {};
+	for (const [fieldName, map] of Object.entries(countMaps)) {
+		const list = Array.from(map.values())
+			.map(({ value, count }) => ({ value, count }))
+			.sort((a, b) => {
+				if (b.count !== a.count) {
+					return b.count - a.count;
+				}
+				return a.value.localeCompare(b.value, undefined, {
+					sensitivity: "base",
+				});
+			});
+		if (list.length > 0) {
+			result[fieldName] = list;
+		}
+	}
+
+	return result;
 });
 
 function clampSidebarWidth(value: number): number {
@@ -158,11 +239,95 @@ function cloneFrontmatter(
 	return copy;
 }
 
+function getCollectionFields(
+	collectionName: string,
+): readonly StudioFieldDef[] {
+	return collections.find((col) => col.name === collectionName)?.fields ?? [];
+}
+
+function canonicalizeValue(value: unknown): unknown {
+	if (Array.isArray(value)) {
+		return value.map(canonicalizeValue);
+	}
+	if (value !== null && typeof value === "object") {
+		const record = value as Record<string, unknown>;
+		const sorted: Record<string, unknown> = {};
+		for (const key of Object.keys(record).sort()) {
+			if (record[key] !== undefined) {
+				sorted[key] = canonicalizeValue(record[key]);
+			}
+		}
+		return sorted;
+	}
+	return value;
+}
+
+function canonicalizeFrontmatter(
+	frontmatter: Record<string, unknown>,
+	fields: readonly StudioFieldDef[],
+): Record<string, unknown> {
+	const fieldByName = new Map(fields.map((field) => [field.name, field]));
+	const normalized: Record<string, unknown> = {};
+
+	for (const key of Object.keys(frontmatter).sort()) {
+		const raw = frontmatter[key];
+		if (raw === undefined) {
+			continue;
+		}
+		const field = fieldByName.get(key);
+		if (field && !field.required) {
+			if (
+				(field.type === "date" || field.type === "enum") &&
+				(raw === null || (typeof raw === "string" && raw.trim() === ""))
+			) {
+				continue;
+			}
+			if (
+				(field.type === "string" ||
+					field.type === "text" ||
+					field.type === "image" ||
+					field.type === "url") &&
+				(field.default === undefined || field.default === "") &&
+				(raw === null || raw === "")
+			) {
+				continue;
+			}
+			if (
+				field.type === "string[]" &&
+				(field.default === undefined ||
+					(Array.isArray(field.default) && field.default.length === 0)) &&
+				Array.isArray(raw) &&
+				raw.length === 0
+			) {
+				continue;
+			}
+			if (field.name === "draft" && raw === false) {
+				continue;
+			}
+		}
+		normalized[key] = canonicalizeValue(raw);
+	}
+
+	return normalized;
+}
+
+function serializeFrontmatterState(
+	frontmatter: Record<string, unknown>,
+	fields: readonly StudioFieldDef[],
+): string {
+	return JSON.stringify(canonicalizeFrontmatter(frontmatter, fields));
+}
+
 function serializeDraftState(
 	frontmatter: Record<string, unknown>,
 	body: string,
+	fields: readonly StudioFieldDef[] = [],
 ): string {
-	return JSON.stringify({ frontmatter, body });
+	const normalizedBody = body.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+	return JSON.stringify({
+		frontmatter: canonicalizeFrontmatter(frontmatter, fields),
+		body: normalizedBody,
+	});
 }
 
 function toSummary(detail: StudioItemDetail): StudioItemSummary {
@@ -220,11 +385,12 @@ function showToast(
 }
 
 function applyLoadedItem(detail: StudioItemDetail) {
+	const fields = getCollectionFields(detail.collection);
 	const cloned = cloneFrontmatter(detail.frontmatter);
 	activeItem = detail;
 	draftFrontmatter = cloned;
 	draftBody = detail.body;
-	savedSnapshot = serializeDraftState(cloned, detail.body);
+	savedSnapshot = serializeDraftState(cloned, detail.body, fields);
 	errorBanner = null;
 }
 
@@ -309,21 +475,39 @@ function requestSelectItem(item: StudioItemSummary) {
 		activeItem?.id === item.id &&
 		activeItem?.collection === item.collection
 	) {
+		if (isCompactViewport) {
+			sidebarOpen = false;
+		}
 		return;
 	}
 	if (isDirty) {
 		pendingNav = { kind: "item", item };
 		return;
 	}
+	if (isCompactViewport) {
+		sidebarOpen = false;
+	}
 	void loadItemDetail(item.collection, item.id);
+}
+
+function openCreateModal(parent: StudioItemSummary | null) {
+	createParentItem = parent;
+	createModalOpen = true;
 }
 
 function executePendingNavigation(nav: PendingNavigation) {
 	pendingNav = null;
 	if (nav.kind === "collection") {
 		void loadCollection(nav.collection);
-	} else {
+	} else if (nav.kind === "item") {
+		if (isCompactViewport) {
+			sidebarOpen = false;
+		}
 		void loadItemDetail(nav.item.collection, nav.item.id);
+	} else if (nav.kind === "create") {
+		openCreateModal(nav.parent);
+	} else if (nav.kind === "duplicate") {
+		void performDuplicateItem(nav.item);
 	}
 }
 
@@ -368,18 +552,59 @@ async function handleSave(): Promise<boolean> {
 		return false;
 	}
 
+	const targetCollection = activeItem.collection;
+	const targetId = activeItem.id;
+	const targetFields = getCollectionFields(targetCollection);
+	const sentFrontmatter = cloneFrontmatter(draftFrontmatter);
+	const sentBody = draftBody;
+	const sentFmCanonical = serializeFrontmatterState(
+		sentFrontmatter,
+		targetFields,
+	);
+
 	saving = true;
 	errorBanner = null;
 	lastContentMutationAt = Date.now();
 
 	try {
 		const updated = await updateItem({
-			collection: activeItem.collection,
-			id: activeItem.id,
-			frontmatter: draftFrontmatter,
-			body: draftBody,
+			collection: targetCollection,
+			id: targetId,
+			frontmatter: sentFrontmatter,
+			body: sentBody,
 		});
-		applyLoadedItem(updated);
+
+		const stillActive =
+			activeItem !== null &&
+			activeItem.collection === targetCollection &&
+			activeItem.id === targetId;
+
+		if (stillActive) {
+			activeItem = updated;
+			const currentFmCanonical = serializeFrontmatterState(
+				draftFrontmatter,
+				targetFields,
+			);
+			const updatedFmCanonical = serializeFrontmatterState(
+				updated.frontmatter,
+				targetFields,
+			);
+			if (
+				currentFmCanonical === sentFmCanonical &&
+				updatedFmCanonical !== currentFmCanonical
+			) {
+				draftFrontmatter = cloneFrontmatter(updated.frontmatter);
+			}
+			// Keep draftBody untouched so saving never triggers full-doc replacement or
+			// cursor jump from trailing newline normalization, and never loses edits typed mid-save.
+			savedSnapshot = serializeDraftState(
+				updated.frontmatter,
+				sentBody,
+				targetFields,
+			);
+			errorBanner = null;
+		}
+
 		const summary = toSummary(updated);
 		items = sortItemSummaries(
 			items.map((entry) => (entry.id === summary.id ? summary : entry)),
@@ -419,13 +644,19 @@ async function handleImageUpload(file: File): Promise<MediaUploadResult> {
 }
 
 function handleOpenCreateRoot() {
-	createParentItem = null;
-	createModalOpen = true;
+	if (isDirty) {
+		pendingNav = { kind: "create", parent: null };
+		return;
+	}
+	openCreateModal(null);
 }
 
 function handleOpenCreateSubpage(parent: StudioItemSummary) {
-	createParentItem = parent;
-	createModalOpen = true;
+	if (isDirty) {
+		pendingNav = { kind: "create", parent };
+		return;
+	}
+	openCreateModal(parent);
 }
 
 function handleItemCreated(created: StudioItemDetail) {
@@ -558,6 +789,7 @@ async function handleRenameItem(item: StudioItemSummary, nextTitle: string) {
 				body: detail.body,
 			});
 			if (isActive && activeItem) {
+				const fields = getCollectionFields(item.collection);
 				activeItem = {
 					...activeItem,
 					title: updated.title,
@@ -567,7 +799,11 @@ async function handleRenameItem(item: StudioItemSummary, nextTitle: string) {
 					...draftFrontmatter,
 					title: trimmed,
 				};
-				savedSnapshot = serializeDraftState(updated.frontmatter, updated.body);
+				savedSnapshot = serializeDraftState(
+					updated.frontmatter,
+					updated.body,
+					fields,
+				);
 			}
 		}
 
@@ -624,6 +860,7 @@ async function handleToggleDraftItem(item: StudioItemSummary) {
 				body: detail.body,
 			});
 			if (isActive && activeItem) {
+				const fields = getCollectionFields(item.collection);
 				activeItem = {
 					...activeItem,
 					draft: updated.draft,
@@ -633,7 +870,11 @@ async function handleToggleDraftItem(item: StudioItemSummary) {
 					...draftFrontmatter,
 					draft: nextDraft,
 				};
-				savedSnapshot = serializeDraftState(updated.frontmatter, updated.body);
+				savedSnapshot = serializeDraftState(
+					updated.frontmatter,
+					updated.body,
+					fields,
+				);
 			}
 		}
 
@@ -674,7 +915,15 @@ function pickUniqueDuplicateLeafSlug(
 	return candidateLeaf;
 }
 
-async function handleDuplicateItem(item: StudioItemSummary) {
+function handleDuplicateItem(item: StudioItemSummary) {
+	if (isDirty) {
+		pendingNav = { kind: "duplicate", item };
+		return;
+	}
+	void performDuplicateItem(item);
+}
+
+async function performDuplicateItem(item: StudioItemSummary) {
 	errorBanner = null;
 	lastContentMutationAt = Date.now();
 
@@ -729,24 +978,35 @@ async function handleConfirmDelete(deleteMediaFlag: boolean) {
 		return;
 	}
 	const target = deleteTarget;
+	const descendantPrefix = `${target.slug}/`;
+	const isRemoved = (entry: { id: string; slug: string }) =>
+		entry.id === target.id ||
+		(target.isBundle && entry.slug.startsWith(descendantPrefix));
+	const deletedWasActive =
+		activeItem !== null &&
+		activeItem.collection === target.collection &&
+		isRemoved(activeItem);
+
 	deleting = true;
 	deleteError = null;
+	if (hmrPreviewTimer !== null) {
+		window.clearTimeout(hmrPreviewTimer);
+		hmrPreviewTimer = null;
+	}
+
+	if (deletedWasActive) {
+		// Unmount preview iframe BEFORE deleting files so it cannot react to
+		// Astro/Vite HMR with a stale SSR request for deleted assets.
+		suppressPreview = true;
+		await tick();
+	}
 
 	try {
 		await deleteItem(target.collection, target.id, deleteMediaFlag);
 		const prevIndex = items.findIndex((entry) => entry.id === target.id);
-		const descendantPrefix = `${target.slug}/`;
-		const isRemoved = (entry: { id: string; slug: string }) =>
-			entry.id === target.id ||
-			(target.isBundle && entry.slug.startsWith(descendantPrefix));
-
 		const remaining = items.filter((entry) => !isRemoved(entry));
 		items = remaining;
 
-		const deletedWasActive =
-			activeItem !== null &&
-			activeItem.collection === target.collection &&
-			isRemoved(activeItem);
 		deleteTarget = null;
 		showToast(`Deleted "${target.title || target.slug}"`, "info");
 
@@ -759,13 +1019,94 @@ async function handleConfirmDelete(deleteMediaFlag: boolean) {
 			} else {
 				clearActiveItem();
 			}
+			suppressPreview = false;
 			previewRefreshKey += 1;
 		}
 	} catch (error) {
+		suppressPreview = false;
 		deleteError = formatError(error, "Failed to delete item.");
 	} finally {
 		deleting = false;
+		suppressPreview = false;
 	}
+}
+
+function toggleSidebarPane() {
+	const next = !sidebarOpen;
+	sidebarOpen = next;
+	if (isCompactViewport && next) {
+		previewOpen = false;
+	} else if (!isCompactViewport) {
+		desktopPaneState.sidebar = next;
+	}
+}
+
+function togglePreviewPane() {
+	const next = !previewOpen;
+	previewOpen = next;
+	if (isCompactViewport && next) {
+		sidebarOpen = false;
+	} else if (!isCompactViewport) {
+		desktopPaneState.preview = next;
+	}
+}
+
+function closeCompactDrawers() {
+	if (isCompactViewport) {
+		sidebarOpen = false;
+		previewOpen = false;
+	}
+}
+
+function handleViewModeChange(nextMode: StudioEditorViewMode) {
+	if (editorViewMode === nextMode) {
+		return;
+	}
+	editorViewMode = nextMode;
+	try {
+		window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, nextMode);
+	} catch {
+		// Ignore storage restrictions in private browsing modes.
+	}
+}
+
+function resolveEditorImageUrl(rawSrc: string): string | null {
+	let src = rawSrc.trim();
+	if (src.startsWith("<") && src.endsWith(">")) {
+		src = src.slice(1, -1).trim();
+	}
+	if (src.length === 0) {
+		return null;
+	}
+	if (
+		src.startsWith("http://") ||
+		src.startsWith("https://") ||
+		src.startsWith("data:") ||
+		src.startsWith("blob:") ||
+		src.startsWith("/")
+	) {
+		return src;
+	}
+	if (!activeItem) {
+		return null;
+	}
+	const cleanPath = src.replace(/^(?:\.\/)+/, "");
+	if (
+		cleanPath.length === 0 ||
+		cleanPath.includes("\\") ||
+		cleanPath.includes("\0") ||
+		cleanPath
+			.split("/")
+			.some((seg) => seg.length === 0 || seg === "." || seg === "..")
+	) {
+		return null;
+	}
+	const params = new URLSearchParams({
+		collection: activeItem.collection,
+		id: activeItem.id,
+		file: cleanPath,
+	});
+	return `/_studio/api/media?${params.toString()}`;
 }
 
 function toggleTheme() {
@@ -793,9 +1134,36 @@ onMount(() => {
 				sidebarWidth = clampSidebarWidth(parsed);
 			}
 		}
+		const storedViewMode = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+		if (storedViewMode === "source" || storedViewMode === "live") {
+			editorViewMode = storedViewMode;
+		}
 	} catch {
 		// Ignore storage restrictions in private browsing modes.
 	}
+
+	const compactMediaQuery = window.matchMedia("(max-width: 1024px)");
+	const syncViewportMode = (matches: boolean, isInitial: boolean) => {
+		if (matches) {
+			if (!isCompactViewport && !isInitial) {
+				desktopPaneState = { sidebar: sidebarOpen, preview: previewOpen };
+			}
+			isCompactViewport = true;
+			sidebarOpen = false;
+			previewOpen = false;
+		} else {
+			if (isCompactViewport) {
+				isCompactViewport = false;
+				sidebarOpen = desktopPaneState.sidebar;
+				previewOpen = desktopPaneState.preview;
+			}
+		}
+	};
+	syncViewportMode(compactMediaQuery.matches, true);
+	const handleCompactMediaChange = (event: MediaQueryListEvent) => {
+		syncViewportMode(event.matches, false);
+	};
+	compactMediaQuery.addEventListener("change", handleCompactMediaChange);
 
 	const handleGlobalKeydown = (event: KeyboardEvent) => {
 		if (
@@ -807,6 +1175,28 @@ onMount(() => {
 			if (activeItem && !saving) {
 				void handleSave();
 			}
+			return;
+		}
+		if (
+			!event.defaultPrevented &&
+			(event.metaKey || event.ctrlKey) &&
+			event.shiftKey &&
+			!event.altKey &&
+			event.key.toLowerCase() === "e"
+		) {
+			event.preventDefault();
+			handleViewModeChange(editorViewMode === "live" ? "source" : "live");
+			return;
+		}
+		if (
+			event.key === "Escape" &&
+			isCompactViewport &&
+			(sidebarOpen || previewOpen) &&
+			!createModalOpen &&
+			!deleteTarget &&
+			!pendingNav
+		) {
+			closeCompactDrawers();
 		}
 	};
 
@@ -822,6 +1212,9 @@ onMount(() => {
 	) => {
 		if (payload && typeof payload === "object") {
 			payload.path = "/__studio-ignore-reload.html";
+		}
+		if (deleting || suppressPreview) {
+			return;
 		}
 		if (
 			createModalOpen ||
@@ -856,6 +1249,7 @@ onMount(() => {
 	})();
 
 	return () => {
+		compactMediaQuery.removeEventListener("change", handleCompactMediaChange);
 		viteHot?.off?.("vite:beforeFullReload", handleBeforeFullReload);
 		if (hmrPreviewTimer !== null) {
 			window.clearTimeout(hmrPreviewTimer);
@@ -867,7 +1261,15 @@ onMount(() => {
 });
 </script>
 
-<div class="st-shell" data-testid="studio-app">
+<div class="st-shell" class:is-compact={isCompactViewport} data-testid="studio-app">
+	{#if isCompactViewport && (sidebarOpen || previewOpen)}
+		<div
+			class="st-drawer-backdrop"
+			aria-hidden="true"
+			onclick={closeCompactDrawers}
+		></div>
+	{/if}
+
 	{#if sidebarOpen}
 		<Sidebar
 			{collections}
@@ -900,11 +1302,9 @@ onMount(() => {
 					aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
 					aria-pressed={sidebarOpen}
 					title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-					onclick={() => {
-						sidebarOpen = !sidebarOpen;
-					}}
+					onclick={toggleSidebarPane}
 				>
-					<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 						<rect x="1.75" y="2.5" width="12.5" height="11" rx="2" stroke="currentColor" stroke-width="1.3" />
 						<path d="M5.75 2.75V13.25" stroke="currentColor" stroke-width="1.3" />
 					</svg>
@@ -965,11 +1365,9 @@ onMount(() => {
 					aria-label={previewOpen ? "Hide preview pane" : "Show preview pane"}
 					aria-pressed={previewOpen}
 					title={previewOpen ? "Hide live preview" : "Show live preview"}
-					onclick={() => {
-						previewOpen = !previewOpen;
-					}}
+					onclick={togglePreviewPane}
 				>
-					<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 						<rect x="1.75" y="2.5" width="12.5" height="11" rx="2" stroke="currentColor" stroke-width="1.3" />
 						<path d="M10.25 2.75V13.25" stroke="currentColor" stroke-width="1.3" />
 					</svg>
@@ -984,7 +1382,7 @@ onMount(() => {
 					onclick={toggleTheme}
 				>
 					{#if theme === "dark"}
-						<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 							<circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.3" />
 							<path
 								d="M8 1.75V3M8 13V14.25M1.75 8H3M13 8H14.25M3.58 3.58L4.46 4.46M11.54 11.54L12.42 12.42M12.42 3.58L11.54 4.46M4.46 11.54L3.58 12.42"
@@ -994,7 +1392,7 @@ onMount(() => {
 							/>
 						</svg>
 					{:else}
-						<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 							<path
 								d="M12.8 9.65A5.25 5.25 0 0 1 6.35 3.2A5.5 5.5 0 1 0 12.8 9.65Z"
 								stroke="currentColor"
@@ -1038,7 +1436,6 @@ onMount(() => {
 						aria-label="Title"
 						placeholder="Untitled"
 						value={pageTitleValue}
-						disabled={saving}
 						oninput={(event) =>
 							handlePropertyChange(
 								"title",
@@ -1049,8 +1446,9 @@ onMount(() => {
 					<PropertiesPanel
 						fields={activeCollectionObj.fields}
 						frontmatter={draftFrontmatter}
+						docKey={`${activeItem.collection}/${activeItem.id}`}
 						excludeFields={["title"]}
-						disabled={saving}
+						{fieldSuggestions}
 						onchange={handlePropertyChange}
 						onuploadimage={handleImageUpload}
 					/>
@@ -1062,7 +1460,9 @@ onMount(() => {
 							value={draftBody}
 							docKey={`${activeItem.collection}/${activeItem.id}`}
 							{theme}
-							disabled={saving}
+							viewMode={editorViewMode}
+							onViewModeChange={handleViewModeChange}
+							resolveImageUrl={resolveEditorImageUrl}
 							onchange={handleBodyChange}
 							onsave={() => {
 								void handleSave();
@@ -1097,9 +1497,16 @@ onMount(() => {
 
 	{#if previewOpen}
 		<PreviewPane
-			previewUrl={activeItem?.previewUrl ?? null}
+			previewUrl={suppressPreview ? null : (activeItem?.previewUrl ?? null)}
 			refreshKey={previewRefreshKey}
 			width={previewWidth}
+			collection={activeItem?.collection ?? activeCollection}
+			itemId={suppressPreview ? null : (activeItem?.id ?? null)}
+			isBundle={activeItem?.isBundle ?? false}
+			frontmatter={draftFrontmatter}
+			body={draftBody}
+			{theme}
+			{isDirty}
 			onwidthchange={(nextWidth) => {
 				previewWidth = nextWidth;
 			}}
@@ -1163,7 +1570,13 @@ onMount(() => {
 			<h2 id="st-unsaved-title" class="st-unsaved-title">Unsaved changes</h2>
 			<p class="st-unsaved-desc">
 				You have unsaved edits in <strong>{activeItem?.title || activeItem?.id}</strong>.
-				Save them before switching?
+				{#if pendingNav.kind === "create"}
+					Save them before creating a new document?
+				{:else if pendingNav.kind === "duplicate"}
+					Save them before duplicating?
+				{:else}
+					Save them before switching?
+				{/if}
 			</p>
 			<div class="st-unsaved-actions">
 				<button
@@ -1221,12 +1634,23 @@ onMount(() => {
 
 <style>
 .st-shell {
+	position: relative;
 	width: 100vw;
 	height: 100vh;
 	display: flex;
 	overflow: hidden;
 	background: var(--st-bg);
 	color: var(--st-text);
+}
+
+.st-drawer-backdrop {
+	position: absolute;
+	top: 50px;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 35;
+	background: rgba(15, 15, 15, 0.32);
 }
 
 .st-workspace {
@@ -1240,8 +1664,10 @@ onMount(() => {
 }
 
 .st-topbar {
-	height: 44px;
-	padding: 0 12px;
+	position: relative;
+	z-index: 45;
+	height: 50px;
+	padding: 0 14px;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -1249,14 +1675,20 @@ onMount(() => {
 	border-bottom: 1px solid var(--st-border);
 	background: var(--st-bg);
 	flex-shrink: 0;
+	overflow: hidden;
 }
 
 .st-topbar-left,
 .st-topbar-right {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 7px;
 	min-width: 0;
+}
+
+.st-topbar-left {
+	flex: 1;
+	overflow: hidden;
 }
 
 .st-topbar-right {
@@ -1264,11 +1696,13 @@ onMount(() => {
 }
 
 .st-breadcrumb {
+	flex: 1;
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 7px;
 	min-width: 0;
-	font-size: 12.5px;
+	overflow: hidden;
+	font-size: 14px;
 	color: var(--st-text-muted);
 }
 
@@ -1286,19 +1720,19 @@ onMount(() => {
 .st-crumb-id {
 	color: var(--st-text);
 	font-family: var(--st-font-mono);
-	font-size: 12px;
+	font-size: 14px;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
 .st-kind-badge {
-	height: 18px;
-	padding: 0 6px;
+	height: 22px;
+	padding: 0 8px;
 	border-radius: 999px;
 	background: var(--st-bg-hover);
 	color: var(--st-text-muted);
-	font-size: 10.5px;
+	font-size: 12px;
 	font-weight: 500;
 	display: inline-flex;
 	align-items: center;
@@ -1308,16 +1742,16 @@ onMount(() => {
 .st-status-pill {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
+	gap: 6px;
 	padding: 0 6px;
-	font-size: 12px;
+	font-size: 13.5px;
 	color: var(--st-text-faint);
 	user-select: none;
 }
 
 .st-status-dot {
-	width: 6px;
-	height: 6px;
+	width: 7px;
+	height: 7px;
 	border-radius: 999px;
 	background: var(--st-success);
 }
@@ -1332,17 +1766,17 @@ onMount(() => {
 }
 
 .st-save-btn {
-	height: 28px;
-	padding: 0 9px;
+	height: 32px;
+	padding: 0 11px;
 	border: 1px solid var(--st-border-strong);
 	border-radius: var(--st-radius-sm);
 	background: var(--st-surface);
 	color: var(--st-text);
-	font-size: 12px;
+	font-size: 13.5px;
 	font-weight: 500;
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: 7px;
 	cursor: pointer;
 	transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
 }
@@ -1373,19 +1807,19 @@ onMount(() => {
 }
 
 .st-kbd {
-	padding: 1px 4px;
+	padding: 1px 5px;
 	border-radius: 3px;
 	border: 1px solid var(--st-border);
 	background: var(--st-bg-subtle);
 	color: var(--st-text-muted);
 	font-family: var(--st-font-mono);
-	font-size: 10px;
-	line-height: 1.3;
+	font-size: 11.5px;
+	line-height: 1.35;
 }
 
 .st-icon-btn {
-	width: 28px;
-	height: 28px;
+	width: 32px;
+	height: 32px;
 	border: none;
 	border-radius: var(--st-radius-sm);
 	background: transparent;
@@ -1666,5 +2100,32 @@ onMount(() => {
 
 .st-toast.is-error .st-toast-dot {
 	background: var(--st-danger);
+}
+
+@media (max-width: 768px) {
+	.st-topbar {
+		padding: 0 8px;
+		gap: 6px;
+	}
+
+	.st-kind-badge {
+		display: none;
+	}
+
+	.st-document {
+		padding: 20px 18px 64px;
+	}
+
+	.st-page-title {
+		font-size: 24px;
+	}
+}
+
+@media (max-width: 640px) {
+	.st-crumb-col,
+	.st-crumb-sep,
+	.st-save-btn .st-kbd {
+		display: none;
+	}
 }
 </style>

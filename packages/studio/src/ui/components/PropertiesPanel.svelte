@@ -1,11 +1,22 @@
 <script lang="ts">
 import type { MediaUploadResult, StudioFieldDef } from "../../types.ts";
 
+export interface FieldSuggestion {
+	value: string;
+	count: number;
+}
+
+type TagSuggestionOption =
+	| { kind: "existing"; value: string; count: number }
+	| { kind: "create"; value: string };
+
 interface Props {
 	fields: readonly StudioFieldDef[];
 	frontmatter: Record<string, unknown>;
+	docKey?: string;
 	excludeFields?: readonly string[];
 	disabled?: boolean;
+	fieldSuggestions?: Readonly<Record<string, readonly FieldSuggestion[]>>;
 	onchange: (fieldName: string, value: unknown) => void;
 	onuploadimage: (file: File) => Promise<MediaUploadResult>;
 }
@@ -13,17 +24,34 @@ interface Props {
 const {
 	fields,
 	frontmatter,
+	docKey = "",
 	excludeFields = [],
 	disabled = false,
+	fieldSuggestions = {},
 	onchange,
 	onuploadimage,
 }: Props = $props();
 
 let collapsed = $state(false);
 let tagDrafts = $state<Record<string, string>>({});
+let openSuggestField = $state<string | null>(null);
+let suggestActiveIndex = $state(0);
+let suggestNavigated = $state(false);
 let uploadingField = $state<string | null>(null);
 let uploadErrors = $state<Record<string, string>>({});
 let fileInputs = $state<Record<string, HTMLInputElement | null>>({});
+let lastDocKey = "";
+
+$effect(() => {
+	if (docKey !== lastDocKey) {
+		lastDocKey = docKey;
+		tagDrafts = {};
+		uploadErrors = {};
+		openSuggestField = null;
+		suggestActiveIndex = 0;
+		suggestNavigated = false;
+	}
+});
 
 const visibleFields = $derived(
 	fields.filter((field) => !excludeFields.includes(field.name)),
@@ -35,9 +63,12 @@ const summaryPublished = $derived(
 		: null,
 );
 
-const summaryDraft = $derived(
-	typeof frontmatter.draft === "boolean" ? frontmatter.draft : null,
-);
+const summaryDraft = $derived.by(() => {
+	if (typeof frontmatter.draft === "boolean") {
+		return frontmatter.draft;
+	}
+	return fields.some((field) => field.name === "draft") ? false : null;
+});
 
 const summaryTagCount = $derived(
 	Array.isArray(frontmatter.tags) ? frontmatter.tags.length : null,
@@ -62,6 +93,11 @@ function getBooleanValue(field: StudioFieldDef): boolean {
 	if (typeof raw === "boolean") {
 		return raw;
 	}
+	// Existing Markdown files that omit `draft` are published (`false`) in both
+	// Astro Content Collections (`zodDefault: false`) and `LocalFsStorageAdapter`.
+	if (field.name === "draft") {
+		return false;
+	}
 	return typeof field.default === "boolean" ? field.default : false;
 }
 
@@ -73,16 +109,113 @@ function getTagsValue(field: StudioFieldDef): string[] {
 	return [];
 }
 
+function rankSuggestions(
+	candidates: readonly FieldSuggestion[],
+	query: string,
+	excludeLower: ReadonlySet<string>,
+): FieldSuggestion[] {
+	const q = query.trim().toLowerCase();
+	const scored: Array<{ item: FieldSuggestion; tier: number }> = [];
+
+	for (const item of candidates) {
+		const lower = item.value.toLowerCase();
+		if (excludeLower.has(lower)) {
+			continue;
+		}
+		if (q.length === 0) {
+			scored.push({ item, tier: 0 });
+			continue;
+		}
+		if (lower === q) {
+			scored.push({ item, tier: 3 });
+		} else if (lower.startsWith(q)) {
+			scored.push({ item, tier: 2 });
+		} else if (lower.includes(q)) {
+			scored.push({ item, tier: 1 });
+		}
+	}
+
+	scored.sort((a, b) => {
+		if (b.tier !== a.tier) {
+			return b.tier - a.tier;
+		}
+		if (b.item.count !== a.item.count) {
+			return b.item.count - a.item.count;
+		}
+		return a.item.value.localeCompare(b.item.value, undefined, {
+			sensitivity: "base",
+		});
+	});
+
+	return scored.map((entry) => entry.item);
+}
+
+function getTagSuggestionOptions(field: StudioFieldDef): TagSuggestionOption[] {
+	const draft = tagDrafts[field.name] ?? "";
+	const existing = getTagsValue(field);
+	const excludeLower = new Set(existing.map((tag) => tag.toLowerCase()));
+	const candidates = fieldSuggestions[field.name] ?? [];
+	const matches = rankSuggestions(candidates, draft, excludeLower);
+
+	const options: TagSuggestionOption[] = matches.map((item) => ({
+		kind: "existing",
+		value: item.value,
+		count: item.count,
+	}));
+
+	const trimmed = draft.trim();
+	const trimmedLower = trimmed.toLowerCase();
+	if (
+		trimmed.length > 0 &&
+		!excludeLower.has(trimmedLower) &&
+		!matches.some((item) => item.value.toLowerCase() === trimmedLower)
+	) {
+		options.push({ kind: "create", value: trimmed });
+	}
+
+	return options;
+}
+
+function getStringSuggestions(field: StudioFieldDef): FieldSuggestion[] {
+	const candidates = fieldSuggestions[field.name];
+	if (!candidates || candidates.length === 0) {
+		return [];
+	}
+	const currentVal = getStringValue(field);
+	const matches = rankSuggestions(candidates, currentVal, new Set());
+	if (matches.length === 1 && matches[0]?.value === currentVal.trim()) {
+		return [];
+	}
+	return matches;
+}
+
+function openSuggestions(fieldName: string) {
+	openSuggestField = fieldName;
+	suggestActiveIndex = 0;
+	suggestNavigated = false;
+}
+
+function closeSuggestions(fieldName?: string) {
+	if (!fieldName || openSuggestField === fieldName) {
+		openSuggestField = null;
+		suggestActiveIndex = 0;
+		suggestNavigated = false;
+	}
+}
+
 function addTag(field: StudioFieldDef, rawValue: string) {
 	const cleaned = rawValue.trim();
 	if (cleaned.length === 0) {
 		return;
 	}
 	const existing = getTagsValue(field);
-	if (!existing.includes(cleaned)) {
+	const cleanedLower = cleaned.toLowerCase();
+	if (!existing.some((tag) => tag.toLowerCase() === cleanedLower)) {
 		onchange(field.name, [...existing, cleaned]);
 	}
 	tagDrafts = { ...tagDrafts, [field.name]: "" };
+	suggestActiveIndex = 0;
+	suggestNavigated = false;
 }
 
 function removeTag(field: StudioFieldDef, tagToRemove: string) {
@@ -93,13 +226,79 @@ function removeTag(field: StudioFieldDef, tagToRemove: string) {
 	);
 }
 
+function selectTagOption(field: StudioFieldDef, option: TagSuggestionOption) {
+	addTag(field, option.value);
+}
+
 function handleTagKeydown(event: KeyboardEvent, field: StudioFieldDef) {
 	const draft = tagDrafts[field.name] ?? "";
-	if (event.key === "Enter" || event.key === ",") {
+	const options = getTagSuggestionOptions(field);
+	const isOpen = openSuggestField === field.name && options.length > 0;
+
+	if (event.key === "ArrowDown") {
+		if (options.length > 0) {
+			event.preventDefault();
+			if (!isOpen) {
+				openSuggestField = field.name;
+				suggestActiveIndex = 0;
+			} else {
+				suggestActiveIndex = (suggestActiveIndex + 1) % options.length;
+			}
+			suggestNavigated = true;
+		}
+		return;
+	}
+
+	if (event.key === "ArrowUp") {
+		if (isOpen) {
+			event.preventDefault();
+			suggestActiveIndex =
+				(suggestActiveIndex - 1 + options.length) % options.length;
+			suggestNavigated = true;
+		}
+		return;
+	}
+
+	if (event.key === "Escape") {
+		if (openSuggestField === field.name) {
+			event.preventDefault();
+			closeSuggestions(field.name);
+		}
+		return;
+	}
+
+	if (event.key === "Tab") {
+		if (isOpen && (draft.trim().length > 0 || suggestNavigated)) {
+			const clamped = Math.min(suggestActiveIndex, options.length - 1);
+			const picked = options[clamped];
+			if (picked) {
+				event.preventDefault();
+				selectTagOption(field, picked);
+			}
+		}
+		return;
+	}
+
+	if (event.key === "Enter") {
+		event.preventDefault();
+		if (isOpen) {
+			const clamped = Math.min(suggestActiveIndex, options.length - 1);
+			const picked = options[clamped];
+			if (picked) {
+				selectTagOption(field, picked);
+				return;
+			}
+		}
+		addTag(field, draft);
+		return;
+	}
+
+	if (event.key === ",") {
 		event.preventDefault();
 		addTag(field, draft);
 		return;
 	}
+
 	if (event.key === "Backspace" && draft.length === 0) {
 		const existing = getTagsValue(field);
 		if (existing.length > 0) {
@@ -110,9 +309,71 @@ function handleTagKeydown(event: KeyboardEvent, field: StudioFieldDef) {
 }
 
 function handleTagBlur(field: StudioFieldDef) {
+	closeSuggestions(field.name);
 	const draft = tagDrafts[field.name] ?? "";
 	if (draft.trim().length > 0) {
 		addTag(field, draft);
+	}
+}
+
+function selectStringSuggestion(field: StudioFieldDef, value: string) {
+	onchange(field.name, value);
+	closeSuggestions(field.name);
+}
+
+function handleStringKeydown(event: KeyboardEvent, field: StudioFieldDef) {
+	const matches = getStringSuggestions(field);
+	const isOpen = openSuggestField === field.name && matches.length > 0;
+
+	if (event.key === "ArrowDown") {
+		if (matches.length > 0) {
+			event.preventDefault();
+			if (!isOpen) {
+				openSuggestField = field.name;
+				suggestActiveIndex = 0;
+			} else {
+				suggestActiveIndex = (suggestActiveIndex + 1) % matches.length;
+			}
+			suggestNavigated = true;
+		}
+		return;
+	}
+
+	if (event.key === "ArrowUp") {
+		if (isOpen) {
+			event.preventDefault();
+			suggestActiveIndex =
+				(suggestActiveIndex - 1 + matches.length) % matches.length;
+			suggestNavigated = true;
+		}
+		return;
+	}
+
+	if (event.key === "Escape") {
+		if (openSuggestField === field.name) {
+			event.preventDefault();
+			closeSuggestions(field.name);
+		}
+		return;
+	}
+
+	if (event.key === "Enter" && isOpen && suggestNavigated) {
+		const clamped = Math.min(suggestActiveIndex, matches.length - 1);
+		const picked = matches[clamped];
+		if (picked) {
+			event.preventDefault();
+			selectStringSuggestion(field, picked.value);
+		}
+		return;
+	}
+
+	if (event.key === "Tab" && isOpen && suggestNavigated) {
+		const clamped = Math.min(suggestActiveIndex, matches.length - 1);
+		const picked = matches[clamped];
+		if (picked) {
+			event.preventDefault();
+			selectStringSuggestion(field, picked.value);
+		}
 	}
 }
 
@@ -343,39 +604,97 @@ function isSafeHttpUrl(value: string): boolean {
 							</select>
 						{:else if field.type === "string[]"}
 							{@const tags = getTagsValue(field)}
-							<div class="st-tags-control">
-								{#each tags as tag (tag)}
-									<span class="st-tag-pill">
-										<span>{tag}</span>
-										<button
-											type="button"
-											class="st-tag-remove"
-											aria-label={`Remove tag ${tag}`}
-											{disabled}
-											onclick={() => removeTag(field, tag)}
-										>
-											×
-										</button>
-									</span>
-								{/each}
-								<input
-									type="text"
-									class="st-tag-input"
-									data-testid={`studio-prop-${field.name}`}
-									aria-label={field.label}
-									placeholder={tags.length === 0 ? "Add tag, press Enter..." : "Add tag..."}
-									value={tagDrafts[field.name] ?? ""}
-									{disabled}
-									oninput={(event) => {
-										tagDrafts = {
-											...tagDrafts,
-											[field.name]: (event.currentTarget as HTMLInputElement)
-												.value,
-										};
-									}}
-									onkeydown={(event) => handleTagKeydown(event, field)}
-									onblur={() => handleTagBlur(field)}
-								/>
+							{@const tagOptions = getTagSuggestionOptions(field)}
+							{@const showTagSuggestions =
+								openSuggestField === field.name &&
+								!disabled &&
+								tagOptions.length > 0}
+							{@const activeIdx = Math.min(
+								suggestActiveIndex,
+								Math.max(0, tagOptions.length - 1),
+							)}
+							<div class="st-suggest-anchor">
+								<div class="st-tags-control">
+									{#each tags as tag (tag)}
+										<span class="st-tag-pill">
+											<span>{tag}</span>
+											<button
+												type="button"
+												class="st-tag-remove"
+												aria-label={`Remove tag ${tag}`}
+												{disabled}
+												onclick={() => removeTag(field, tag)}
+											>
+												×
+											</button>
+										</span>
+									{/each}
+									<input
+										type="text"
+										class="st-tag-input"
+										data-testid={`studio-prop-${field.name}`}
+										aria-label={field.label}
+										role="combobox"
+										aria-autocomplete="list"
+										aria-expanded={showTagSuggestions}
+										placeholder={tags.length === 0 ? "Add tag, press Enter..." : "Add tag..."}
+										value={tagDrafts[field.name] ?? ""}
+										{disabled}
+										onfocus={() => openSuggestions(field.name)}
+										oninput={(event) => {
+											tagDrafts = {
+												...tagDrafts,
+												[field.name]: (event.currentTarget as HTMLInputElement)
+													.value,
+											};
+											openSuggestions(field.name);
+										}}
+										onkeydown={(event) => handleTagKeydown(event, field)}
+										onblur={() => handleTagBlur(field)}
+									/>
+								</div>
+
+								{#if showTagSuggestions}
+									<div
+										class="st-suggest-dropdown"
+										role="listbox"
+										aria-label={`${field.label} suggestions`}
+										data-testid="studio-tag-suggestions"
+									>
+										{#each tagOptions as option, idx (option.kind + ":" + option.value)}
+											{#if option.kind === "create" && idx > 0}
+												<div class="st-suggest-divider" role="presentation"></div>
+											{/if}
+											<button
+												type="button"
+												role="option"
+												class="st-suggest-option"
+												class:is-active={idx === activeIdx}
+												class:is-create={option.kind === "create"}
+												aria-selected={idx === activeIdx}
+												data-testid={option.kind === "existing"
+													? "studio-tag-suggestion"
+													: "studio-tag-create"}
+												onmousedown={(event) => event.preventDefault()}
+												onmouseenter={() => {
+													suggestActiveIndex = idx;
+													suggestNavigated = true;
+												}}
+												onclick={() => selectTagOption(field, option)}
+											>
+												{#if option.kind === "existing"}
+													<span class="st-suggest-label">{option.value}</span>
+													<span class="st-suggest-count">{option.count}</span>
+												{:else}
+													<span class="st-suggest-create-badge">+</span>
+													<span class="st-suggest-label">
+														Create "{option.value}"
+													</span>
+												{/if}
+											</button>
+										{/each}
+									</div>
+								{/if}
 							</div>
 						{:else if field.type === "image"}
 							{@const imageVal = getStringValue(field)}
@@ -478,20 +797,71 @@ function isSafeHttpUrl(value: string): boolean {
 								{/if}
 							</div>
 						{:else}
-							<input
-								type="text"
-								class="st-input"
-								data-testid={`studio-prop-${field.name}`}
-								aria-label={field.label}
-								placeholder={field.description ?? "Empty"}
-								value={getStringValue(field)}
-								{disabled}
-								oninput={(event) =>
-									onchange(
-										field.name,
-										(event.currentTarget as HTMLInputElement).value,
-									)}
-							/>
+							{@const strSuggestions = getStringSuggestions(field)}
+							{@const showStrSuggestions =
+								openSuggestField === field.name &&
+								!disabled &&
+								strSuggestions.length > 0}
+							{@const activeIdx = Math.min(
+								suggestActiveIndex,
+								Math.max(0, strSuggestions.length - 1),
+							)}
+							<div class="st-suggest-anchor">
+								<input
+									type="text"
+									class="st-input"
+									data-testid={`studio-prop-${field.name}`}
+									aria-label={field.label}
+									placeholder={field.description ?? "Empty"}
+									value={getStringValue(field)}
+									{disabled}
+									onfocus={() => {
+										if ((fieldSuggestions[field.name]?.length ?? 0) > 0) {
+											openSuggestions(field.name);
+										}
+									}}
+									oninput={(event) => {
+										onchange(
+											field.name,
+											(event.currentTarget as HTMLInputElement).value,
+										);
+										if ((fieldSuggestions[field.name]?.length ?? 0) > 0) {
+											openSuggestions(field.name);
+										}
+									}}
+									onkeydown={(event) => handleStringKeydown(event, field)}
+									onblur={() => closeSuggestions(field.name)}
+								/>
+								{#if showStrSuggestions}
+									<div
+										class="st-suggest-dropdown"
+										role="listbox"
+										aria-label={`${field.label} suggestions`}
+										data-testid={`studio-prop-${field.name}-suggestions`}
+									>
+										{#each strSuggestions as option, idx (option.value)}
+											<button
+												type="button"
+												role="option"
+												class="st-suggest-option"
+												class:is-active={suggestNavigated && idx === activeIdx}
+												aria-selected={suggestNavigated && idx === activeIdx}
+												data-testid={`studio-prop-${field.name}-suggestion`}
+												onmousedown={(event) => event.preventDefault()}
+												onmouseenter={() => {
+													suggestActiveIndex = idx;
+													suggestNavigated = true;
+												}}
+												onclick={() =>
+													selectStringSuggestion(field, option.value)}
+											>
+												<span class="st-suggest-label">{option.value}</span>
+												<span class="st-suggest-count">{option.count}</span>
+											</button>
+										{/each}
+									</div>
+								{/if}
+							</div>
 						{/if}
 					</div>
 				</div>
@@ -789,6 +1159,110 @@ function isSafeHttpUrl(value: string): boolean {
 	transition: background-color 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
 }
 
+.st-suggest-anchor {
+	position: relative;
+	width: 100%;
+	min-width: 0;
+}
+
+.st-suggest-dropdown {
+	position: absolute;
+	top: calc(100% + 4px);
+	left: 0;
+	right: 0;
+	z-index: 30;
+	max-height: 220px;
+	overflow-y: auto;
+	padding: 4px;
+	border-radius: var(--st-radius-md);
+	background: var(--st-surface-elevated);
+	border: 1px solid var(--st-border);
+	box-shadow: var(--st-shadow-md);
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.st-suggest-divider {
+	height: 1px;
+	margin: 3px 4px;
+	background: var(--st-border);
+}
+
+.st-suggest-option {
+	width: 100%;
+	min-height: 28px;
+	padding: 4px 8px;
+	border: none;
+	border-radius: var(--st-radius-sm);
+	background: transparent;
+	color: var(--st-text);
+	font-family: var(--st-font-sans);
+	font-size: 12.5px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 90ms ease;
+}
+
+.st-suggest-option.is-create {
+	justify-content: flex-start;
+	color: var(--st-text-muted);
+}
+
+.st-suggest-option:hover,
+.st-suggest-option.is-active {
+	background: var(--st-bg-hover);
+	color: var(--st-text);
+}
+
+.st-suggest-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.st-suggest-count {
+	flex-shrink: 0;
+	min-width: 18px;
+	height: 17px;
+	padding: 0 5px;
+	border-radius: 999px;
+	background: var(--st-bg-hover);
+	color: var(--st-text-muted);
+	font-size: 10.5px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.st-suggest-option:hover .st-suggest-count,
+.st-suggest-option.is-active .st-suggest-count {
+	background: var(--st-bg-active);
+	color: var(--st-text);
+}
+
+.st-suggest-create-badge {
+	flex-shrink: 0;
+	width: 16px;
+	height: 16px;
+	border-radius: 3px;
+	background: var(--st-accent-soft);
+	color: var(--st-accent);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
 .st-tags-control:hover {
 	background: var(--st-bg-hover);
 }
@@ -893,5 +1367,24 @@ function isSafeHttpUrl(value: string): boolean {
 	padding-left: 8px;
 	font-size: 11.5px;
 	color: var(--st-danger);
+}
+
+@media (max-width: 768px) {
+	.st-prop-row {
+		grid-template-columns: 104px minmax(0, 1fr);
+		gap: 6px;
+	}
+}
+
+@media (max-width: 560px) {
+	.st-prop-row {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2px;
+	}
+
+	.st-prop-label {
+		min-height: 22px;
+		padding: 2px 4px 0;
+	}
 }
 </style>

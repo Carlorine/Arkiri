@@ -52,9 +52,9 @@ export const AUTO_PAIR_HINTS: readonly AutoPairHint[] = [
 			"Auto-pair italic, bold, and bold-italic (Space after * at line start starts a bullet list)",
 	},
 	{
-		trigger: "~ / ~~",
+		trigger: "~~",
 		result: "~~text~~",
-		description: "Auto-pair strikethrough markers",
+		description: "Auto-pair strikethrough markers (single ~ inserts normally)",
 	},
 	{
 		trigger: "$ / $$",
@@ -455,14 +455,38 @@ export function handleSmartInput(
 					scrollIntoView: true,
 				};
 			}
-		} else if (text === "~" || text === "$") {
-			const leftCount = countConsecutiveBefore(doc, from, text);
-			const rightCount = countConsecutiveAfter(doc, to, text);
+		} else if (text === "~") {
+			const leftCount = countConsecutiveBefore(doc, from, "~");
+			const rightCount = countConsecutiveAfter(doc, to, "~");
+			if (leftCount === 1) {
+				const prefixBeforeMarker = doc.sliceString(line.from, from - 1);
+				if (!hasUnclosedDoubleDelimiter(prefixBeforeMarker, "~")) {
+					if (rightCount === 1) {
+						return {
+							changes: { from, to, insert: "~~" },
+							selection: EditorSelection.cursor(from + 1),
+							userEvent: "input.type",
+							scrollIntoView: true,
+						};
+					}
+					if (rightCount === 0 && !WORD_CHAR_RE.test(nextChar)) {
+						return {
+							changes: { from, to, insert: "~~~" },
+							selection: EditorSelection.cursor(from + 1),
+							userEvent: "input.type",
+							scrollIntoView: true,
+						};
+					}
+				}
+			}
+		} else if (text === "$") {
+			const leftCount = countConsecutiveBefore(doc, from, "$");
+			const rightCount = countConsecutiveAfter(doc, to, "$");
 			if (leftCount === 1 && rightCount === 1) {
 				const prefixBeforeMarker = doc.sliceString(line.from, from - 1);
-				if (!hasUnclosedDoubleDelimiter(prefixBeforeMarker, text)) {
+				if (!hasUnclosedDoubleDelimiter(prefixBeforeMarker, "$")) {
 					return {
-						changes: { from, to, insert: `${text}${text}` },
+						changes: { from, to, insert: "$$" },
 						selection: EditorSelection.cursor(from + 1),
 						userEvent: "input.type",
 						scrollIntoView: true,
@@ -519,6 +543,9 @@ export function handleSmartInput(
 		return null;
 	}
 	if (isEscaped(doc, from)) {
+		return null;
+	}
+	if (text === "~") {
 		return null;
 	}
 	if (text === "'" && ASCII_WORD_CHAR_RE.test(prevChar)) {

@@ -10,7 +10,13 @@ import {
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { bracketMatching, indentOnInput } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { Compartment, EditorState, Prec } from "@codemirror/state";
+import {
+	Compartment,
+	EditorSelection,
+	EditorState,
+	Prec,
+	Transaction,
+} from "@codemirror/state";
 import {
 	drawSelection,
 	dropCursor,
@@ -23,11 +29,18 @@ import {
 import { onMount, tick, untrack } from "svelte";
 import type { MediaUploadResult } from "../../types";
 import { AUTO_PAIR_HINTS, markdownSmartEditing } from "../editor/auto-pair";
-import { createStudioEditorTheme } from "../editor/cm-theme";
 import {
+	createStudioEditorTheme,
+	type StudioEditorViewMode,
+} from "../editor/cm-theme";
+import { createLivePreviewExtension } from "../editor/live-preview";
+import {
+	type ActiveMarkdownFormats,
 	type CalloutType,
 	clearHeading,
+	EMPTY_ACTIVE_FORMATS,
 	filenameToAlt,
+	getActiveFormats,
 	indentListOrLine,
 	insertBlockTemplate,
 	insertCallout,
@@ -67,20 +80,26 @@ interface Props {
 	value: string;
 	docKey: string;
 	theme: "light" | "dark";
+	viewMode?: StudioEditorViewMode;
 	disabled?: boolean;
 	onchange: (nextValue: string) => void;
 	onsave: () => void;
 	onuploadimage: (file: File) => Promise<MediaUploadResult>;
+	onViewModeChange?: (mode: StudioEditorViewMode) => void;
+	resolveImageUrl?: (src: string) => string | null;
 }
 
 let {
 	value,
 	docKey,
 	theme,
+	viewMode = "source",
 	disabled = false,
 	onchange,
 	onsave,
 	onuploadimage,
+	onViewModeChange,
+	resolveImageUrl,
 }: Props = $props();
 
 interface CalloutOption {
@@ -157,6 +176,7 @@ let slashPosition = $state<{
 let calloutMenuOpen = $state(false);
 let shortcutsOpen = $state(false);
 let isMac = $state(true);
+let activeFormats = $state<ActiveMarkdownFormats>(EMPTY_ACTIVE_FORMATS);
 
 let isUploading = $state(false);
 let uploadCount = $state(0);
@@ -214,15 +234,49 @@ const groupedShortcuts = $derived(
 
 const docStats = $derived(computeDocStats(value));
 
+let uncontrolledViewMode = $state<StudioEditorViewMode | null>(null);
+const activeViewMode = $derived<StudioEditorViewMode>(
+	onViewModeChange ? viewMode : (uncontrolledViewMode ?? viewMode),
+);
+
 let view: EditorView | null = null;
 let activeDocKey = "";
+let appliedViewMode: StudioEditorViewMode | null = null;
 let isExternalSync = false;
 let dismissedSlashFrom: number | null = null;
 let pendingImagePos: number | null = null;
 let dragDepth = 0;
 
 const themeCompartment = new Compartment();
+const livePreviewCompartment = new Compartment();
 const editableCompartment = new Compartment();
+
+function buildLivePreview(mode: StudioEditorViewMode) {
+	if (mode !== "live") {
+		return [];
+	}
+	return createLivePreviewExtension({
+		resolveImageUrl: (src: string) => resolveImageUrl?.(src) ?? null,
+	});
+}
+
+function setViewMode(nextMode: StudioEditorViewMode): void {
+	closePopovers();
+	if (nextMode === activeViewMode) {
+		view?.focus();
+		return;
+	}
+	if (onViewModeChange) {
+		onViewModeChange(nextMode);
+	} else {
+		uncontrolledViewMode = nextMode;
+	}
+	view?.focus();
+}
+
+function toggleViewMode(): void {
+	setViewMode(activeViewMode === "live" ? "source" : "live");
+}
 
 function computeDocStats(text: string): { words: number; chars: number } {
 	const chars = text.length;
@@ -358,6 +412,18 @@ function executeSlashCommand(cmd: SlashCommandItem): void {
 
 	if (cmd.action === "command" && cmd.commandId) {
 		switch (cmd.commandId) {
+			case "view-live":
+			case "view-source":
+				view.dispatch({
+					changes: {
+						from: replaceRange.from,
+						to: replaceRange.to,
+						insert: "",
+					},
+					selection: { anchor: replaceRange.from },
+				});
+				setViewMode(cmd.commandId === "view-live" ? "live" : "source");
+				return;
 			case "footnote":
 				insertFootnote(view, replaceRange);
 				break;
@@ -396,6 +462,7 @@ function executeSlashCommand(cmd: SlashCommandItem): void {
 function createEditorState(
 	initialDoc: string,
 	mode: "light" | "dark",
+	editorViewMode: StudioEditorViewMode,
 	isDisabled: boolean,
 ): EditorState {
 	const slashAndSaveKeymap = Prec.highest(
@@ -405,6 +472,14 @@ function createEditorState(
 				preventDefault: true,
 				run: () => {
 					onsave();
+					return true;
+				},
+			},
+			{
+				key: "Mod-Shift-e",
+				preventDefault: true,
+				run: () => {
+					toggleViewMode();
 					return true;
 				},
 			},
@@ -587,6 +662,7 @@ function createEditorState(
 			onchange(update.state.doc.toString());
 		}
 		if (update.docChanged || update.selectionSet) {
+			activeFormats = getActiveFormats(update.state);
 			syncSlashMenu(update.view);
 		}
 	});
@@ -640,11 +716,9 @@ function createEditorState(
 			placeholder(
 				"Write in Markdown, or type / at the start of a line for commands...",
 			),
-			themeCompartment.of(createStudioEditorTheme(mode)),
-			editableCompartment.of([
-				EditorView.editable.of(!isDisabled),
-				EditorState.readOnly.of(isDisabled),
-			]),
+			themeCompartment.of(createStudioEditorTheme(mode, editorViewMode)),
+			livePreviewCompartment.of(buildLivePreview(editorViewMode)),
+			editableCompartment.of(EditorState.readOnly.of(isDisabled)),
 			slashAndSaveKeymap,
 			markdownSmartEditing({ isSlashMenuOpen }),
 			markdownShortcutsKeymap,
@@ -818,10 +892,12 @@ onMount(() => {
 		return;
 	}
 	activeDocKey = docKey;
+	appliedViewMode = activeViewMode;
 	view = new EditorView({
-		state: createEditorState(value, theme, Boolean(disabled)),
+		state: createEditorState(value, theme, activeViewMode, Boolean(disabled)),
 		parent: editorHostEl,
 	});
+	activeFormats = getActiveFormats(view.state);
 
 	const handleWindowPointerDown = (event: PointerEvent) => {
 		const target = event.target as Node | null;
@@ -861,6 +937,34 @@ onMount(() => {
 	};
 });
 
+function computeMinimalTextChange(
+	prev: string,
+	next: string,
+): { from: number; to: number; insert: string } {
+	const prevLen = prev.length;
+	const nextLen = next.length;
+	let start = 0;
+	const minLen = Math.min(prevLen, nextLen);
+	while (start < minLen && prev.charCodeAt(start) === next.charCodeAt(start)) {
+		start++;
+	}
+	let prevEnd = prevLen;
+	let nextEnd = nextLen;
+	while (
+		prevEnd > start &&
+		nextEnd > start &&
+		prev.charCodeAt(prevEnd - 1) === next.charCodeAt(nextEnd - 1)
+	) {
+		prevEnd--;
+		nextEnd--;
+	}
+	return {
+		from: start,
+		to: prevEnd,
+		insert: next.slice(start, nextEnd),
+	};
+}
+
 $effect(() => {
 	const nextDocKey = docKey;
 	const nextValue = value;
@@ -879,23 +983,45 @@ $effect(() => {
 		pendingImagePos = null;
 
 		const currentTheme = untrack(() => theme);
+		const currentViewMode = untrack(() => activeViewMode);
 		const currentDisabled = untrack(() => Boolean(disabled));
+		appliedViewMode = currentViewMode;
 		isExternalSync = true;
 		try {
 			view.setState(
-				createEditorState(nextValue, currentTheme, currentDisabled),
+				createEditorState(
+					nextValue,
+					currentTheme,
+					currentViewMode,
+					currentDisabled,
+				),
 			);
+			activeFormats = getActiveFormats(view.state);
 		} finally {
 			isExternalSync = false;
 		}
 		return;
 	}
 
-	if (nextValue !== view.state.doc.toString()) {
+	const currentDoc = view.state.doc.toString();
+	if (nextValue !== currentDoc) {
+		const changeSpec = computeMinimalTextChange(currentDoc, nextValue);
+		const changeSet = view.state.changes(changeSpec);
+		const mappedSelection = EditorSelection.create(
+			view.state.selection.ranges.map((range) =>
+				EditorSelection.range(
+					changeSet.mapPos(range.anchor, -1),
+					changeSet.mapPos(range.head, -1),
+				),
+			),
+			view.state.selection.mainIndex,
+		);
 		isExternalSync = true;
 		try {
 			view.dispatch({
-				changes: { from: 0, to: view.state.doc.length, insert: nextValue },
+				changes: changeSet,
+				selection: mappedSelection,
+				annotations: Transaction.addToHistory.of(false),
 			});
 		} finally {
 			isExternalSync = false;
@@ -905,11 +1031,25 @@ $effect(() => {
 
 $effect(() => {
 	const nextTheme = theme;
+	const nextViewMode = activeViewMode;
 	if (!view) {
 		return;
 	}
 	view.dispatch({
-		effects: themeCompartment.reconfigure(createStudioEditorTheme(nextTheme)),
+		effects: themeCompartment.reconfigure(
+			createStudioEditorTheme(nextTheme, nextViewMode),
+		),
+	});
+});
+
+$effect(() => {
+	const nextViewMode = activeViewMode;
+	if (!view || appliedViewMode === nextViewMode) {
+		return;
+	}
+	appliedViewMode = nextViewMode;
+	view.dispatch({
+		effects: livePreviewCompartment.reconfigure(buildLivePreview(nextViewMode)),
 	});
 });
 
@@ -919,10 +1059,9 @@ $effect(() => {
 		return;
 	}
 	view.dispatch({
-		effects: editableCompartment.reconfigure([
-			EditorView.editable.of(!isDisabled),
+		effects: editableCompartment.reconfigure(
 			EditorState.readOnly.of(isDisabled),
-		]),
+		),
 	});
 });
 </script>
@@ -932,6 +1071,7 @@ $effect(() => {
 	class="st-editor-root"
 	class:is-disabled={disabled}
 	data-testid="studio-editor"
+	data-view-mode={activeViewMode}
 	role="region"
 	aria-label="Markdown editor"
 	ondragenter={handleRootDragEnter}
@@ -950,6 +1090,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn st-tb-strong"
+				class:is-active={activeFormats.bold}
+				aria-pressed={activeFormats.bold}
 				title={`Bold (${formatShortcutLabel("Mod+B")})`}
 				aria-label="Bold"
 				{disabled}
@@ -962,6 +1104,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn st-tb-italic"
+				class:is-active={activeFormats.italic}
+				aria-pressed={activeFormats.italic}
 				title={`Italic (${formatShortcutLabel("Mod+I")})`}
 				aria-label="Italic"
 				{disabled}
@@ -974,6 +1118,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn st-tb-strike"
+				class:is-active={activeFormats.strikethrough}
+				aria-pressed={activeFormats.strikethrough}
 				title={`Strikethrough (${formatShortcutLabel("Mod+Shift+X")})`}
 				aria-label="Strikethrough"
 				{disabled}
@@ -985,6 +1131,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn st-tb-mono"
+				class:is-active={activeFormats.inlineCode}
+				aria-pressed={activeFormats.inlineCode}
 				title={`Inline Code (${formatShortcutLabel("Mod+E")})`}
 				aria-label="Inline code"
 				{disabled}
@@ -996,6 +1144,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn st-tb-mono"
+				class:is-active={activeFormats.inlineMath}
+				aria-pressed={activeFormats.inlineMath}
 				title={`Inline Math (${formatShortcutLabel("Mod+Shift+M")})`}
 				aria-label="Inline math"
 				{disabled}
@@ -1007,6 +1157,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn"
+				class:is-active={activeFormats.link}
+				aria-pressed={activeFormats.link}
 				title={`Insert Link (${formatShortcutLabel("Mod+K")})`}
 				aria-label="Insert link"
 				{disabled}
@@ -1040,6 +1192,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn"
+				class:is-active={activeFormats.heading === 1}
+				aria-pressed={activeFormats.heading === 1}
 				title={`Heading 1 (${formatShortcutLabel("Mod+1")})`}
 				aria-label="Heading 1"
 				{disabled}
@@ -1051,6 +1205,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn"
+				class:is-active={activeFormats.heading === 2}
+				aria-pressed={activeFormats.heading === 2}
 				title={`Heading 2 (${formatShortcutLabel("Mod+2")})`}
 				aria-label="Heading 2"
 				{disabled}
@@ -1062,6 +1218,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn"
+				class:is-active={activeFormats.heading === 3}
+				aria-pressed={activeFormats.heading === 3}
 				title={`Heading 3 (${formatShortcutLabel("Mod+3")})`}
 				aria-label="Heading 3"
 				{disabled}
@@ -1073,6 +1231,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn st-tb-mono"
+				class:is-active={activeFormats.blockquote}
+				aria-pressed={activeFormats.blockquote}
 				title={`Blockquote (${formatShortcutLabel("Mod+Shift+Q")})`}
 				aria-label="Blockquote"
 				{disabled}
@@ -1084,6 +1244,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn"
+				class:is-active={activeFormats.bulletList}
+				aria-pressed={activeFormats.bulletList}
 				title={`Bulleted List (${formatShortcutLabel("Mod+Shift+8")})`}
 				aria-label="Bulleted list"
 				{disabled}
@@ -1095,6 +1257,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn st-tb-mono"
+				class:is-active={activeFormats.orderedList}
+				aria-pressed={activeFormats.orderedList}
 				title={`Numbered List (${formatShortcutLabel("Mod+Shift+7")})`}
 				aria-label="Numbered list"
 				{disabled}
@@ -1106,6 +1270,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn"
+				class:is-active={activeFormats.taskList}
+				aria-pressed={activeFormats.taskList}
 				title={`Task List (${formatShortcutLabel("Mod+Shift+9")})`}
 				aria-label="Task list"
 				{disabled}
@@ -1123,6 +1289,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn"
+				class:is-active={activeFormats.codeBlock}
+				aria-pressed={activeFormats.codeBlock}
 				title={`Code Block (${formatShortcutLabel("Mod+Shift+C")})`}
 				aria-label="Insert code block"
 				{disabled}
@@ -1137,6 +1305,8 @@ $effect(() => {
 					type="button"
 					class="st-tb-btn"
 					class:is-open={calloutMenuOpen}
+					class:is-active={activeFormats.callout !== null}
+					aria-pressed={activeFormats.callout !== null}
 					data-testid="studio-callout-btn"
 					title="Insert GitHub Alert Callout"
 					aria-label="Insert callout"
@@ -1176,8 +1346,10 @@ $effect(() => {
 							<button
 								type="button"
 								class="st-callout-option"
+								class:is-active={activeFormats.callout === opt.type}
 								data-callout-type={opt.type}
 								role="menuitem"
+								aria-checked={activeFormats.callout === opt.type}
 								onmousedown={(e) => e.preventDefault()}
 								onclick={() => handleInsertCalloutOption(opt.type)}
 							>
@@ -1197,6 +1369,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn"
+				class:is-active={activeFormats.table}
+				aria-pressed={activeFormats.table}
 				title="Insert 3×2 Table"
 				aria-label="Insert table"
 				{disabled}
@@ -1208,6 +1382,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn st-tb-mono"
+				class:is-active={activeFormats.mathBlock}
+				aria-pressed={activeFormats.mathBlock}
 				title={`Math Block (${formatShortcutLabel("Mod+Alt+M")})`}
 				aria-label="Insert math block"
 				{disabled}
@@ -1219,6 +1395,8 @@ $effect(() => {
 			<button
 				type="button"
 				class="st-tb-btn st-tb-mono"
+				class:is-active={activeFormats.divider}
+				aria-pressed={activeFormats.divider}
 				title={`Divider (${formatShortcutLabel("Mod+Shift+H")})`}
 				aria-label="Insert divider"
 				{disabled}
@@ -1258,7 +1436,7 @@ $effect(() => {
 			</button>
 		</div>
 
-		<!-- Right side: Upload status + Shortcuts & Auto-Pair Help popover -->
+		<!-- Right side: Upload status + View mode toggle + Shortcuts & Auto-Pair Help popover -->
 		<div class="st-toolbar-status">
 			{#if isUploading}
 				<span class="st-upload-badge" role="status" aria-live="polite">
@@ -1266,6 +1444,38 @@ $effect(() => {
 					Uploading…
 				</span>
 			{/if}
+
+			<div
+				class="st-mode-switch"
+				role="group"
+				aria-label="Editor view mode"
+				data-testid="studio-mode-switch"
+			>
+				<button
+					type="button"
+					class="st-mode-btn"
+					class:is-active={activeViewMode === "source"}
+					aria-pressed={activeViewMode === "source"}
+					data-testid="studio-mode-source"
+					title={`Pure Source Mode (${formatShortcutLabel("Mod+Shift+E")})`}
+					onmousedown={(e) => e.preventDefault()}
+					onclick={() => setViewMode("source")}
+				>
+					Source
+				</button>
+				<button
+					type="button"
+					class="st-mode-btn"
+					class:is-active={activeViewMode === "live"}
+					aria-pressed={activeViewMode === "live"}
+					data-testid="studio-mode-live"
+					title={`Obsidian-style Live Preview (${formatShortcutLabel("Mod+Shift+E")})`}
+					onmousedown={(e) => e.preventDefault()}
+					onclick={() => setViewMode("live")}
+				>
+					Live
+				</button>
+			</div>
 
 			<div bind:this={shortcutsWrapperEl} class="st-popover-anchor">
 				<button
@@ -1301,6 +1511,7 @@ $effect(() => {
 								aria-label="Close shortcuts help"
 								onclick={() => {
 									shortcutsOpen = false;
+									view?.focus();
 								}}
 							>
 								×
@@ -1559,6 +1770,16 @@ $effect(() => {
 		color: var(--st-text);
 	}
 
+	.st-tb-btn.is-active {
+		background: var(--st-accent-soft);
+		color: var(--st-accent);
+	}
+
+	.st-tb-btn.is-active:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--st-accent) 20%, transparent);
+		color: var(--st-accent);
+	}
+
 	.st-tb-btn:active:not(:disabled) {
 		background: var(--st-bg-active);
 	}
@@ -1605,6 +1826,44 @@ $effect(() => {
 		align-items: center;
 		gap: 6px;
 		padding-left: 6px;
+	}
+
+	.st-mode-switch {
+		display: inline-flex;
+		align-items: center;
+		gap: 1px;
+		padding: 2px;
+		border: 1px solid var(--st-border);
+		border-radius: var(--st-radius-sm);
+		background: var(--st-bg-subtle);
+		flex-shrink: 0;
+	}
+
+	.st-mode-btn {
+		height: 20px;
+		padding: 0 7px;
+		border: none;
+		border-radius: 3px;
+		background: transparent;
+		color: var(--st-text-muted);
+		font-family: var(--st-font-sans);
+		font-size: 11px;
+		font-weight: 500;
+		line-height: 1;
+		cursor: pointer;
+		transition:
+			background-color 110ms ease,
+			color 110ms ease;
+	}
+
+	.st-mode-btn:hover {
+		color: var(--st-text);
+	}
+
+	.st-mode-btn.is-active {
+		background: var(--st-surface);
+		color: var(--st-text);
+		box-shadow: var(--st-shadow-sm);
 	}
 
 	.st-popover-anchor {
@@ -1672,6 +1931,15 @@ $effect(() => {
 
 	.st-callout-option:hover {
 		background: var(--st-bg-hover);
+	}
+
+	.st-callout-option.is-active {
+		background: var(--st-accent-soft);
+	}
+
+	.st-callout-option.is-active .st-callout-label {
+		color: var(--st-accent);
+		font-weight: 600;
 	}
 
 	.st-callout-badge {

@@ -21,6 +21,17 @@
 	--st-warning: #d9730d;
 	--st-success: #0f7b6c;
 
+	--st-callout-note: #2383e2;
+	--st-callout-note-soft: rgba(35, 131, 226, 0.08);
+	--st-callout-tip: #0f7b6c;
+	--st-callout-tip-soft: rgba(15, 123, 108, 0.08);
+	--st-callout-important: #7c3aed;
+	--st-callout-important-soft: rgba(124, 58, 237, 0.08);
+	--st-callout-warning: #d9730d;
+	--st-callout-warning-soft: rgba(217, 115, 13, 0.09);
+	--st-callout-caution: #eb5757;
+	--st-callout-caution-soft: rgba(235, 87, 87, 0.09);
+
 	--st-shadow-sm: 0 1px 2px rgba(15, 15, 15, 0.05);
 	--st-shadow-md: 0 8px 24px rgba(15, 15, 15, 0.12), 0 0 0 1px rgba(15, 15, 15, 0.05);
 
@@ -56,6 +67,17 @@
 	--st-danger-soft: rgba(255, 115, 105, 0.18);
 	--st-warning: #ffa344;
 	--st-success: #4dab9a;
+
+	--st-callout-note: #529cca;
+	--st-callout-note-soft: rgba(82, 156, 202, 0.14);
+	--st-callout-tip: #4dab9a;
+	--st-callout-tip-soft: rgba(77, 171, 154, 0.14);
+	--st-callout-important: #a78bfa;
+	--st-callout-important-soft: rgba(167, 139, 250, 0.14);
+	--st-callout-warning: #ffa344;
+	--st-callout-warning-soft: rgba(255, 163, 68, 0.14);
+	--st-callout-caution: #ff7369;
+	--st-callout-caution-soft: rgba(255, 115, 105, 0.14);
 
 	--st-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
 	--st-shadow-md: 0 12px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.07);
@@ -129,4 +151,8 @@ a {
 	background: var(--st-text-faint);
 	border: 2px solid transparent;
 	background-clip: content-box;
+}
+
+.katex {
+	color: var(--st-text);
 }

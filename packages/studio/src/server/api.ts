@@ -1,4 +1,6 @@
+import fs from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
 import { MAX_MEDIA_SIZE_BYTES, preprocessMedia } from "../storage/media.ts";
 import {
 	type CreateStyle,
@@ -8,6 +10,7 @@ import {
 	StudioError,
 	type StudioFieldDef,
 } from "../types.ts";
+import type { StudioPreviewRenderer } from "./preview-renderer.ts";
 
 export const STUDIO_API_PREFIX = "/_studio/api";
 
@@ -15,6 +18,18 @@ const MAX_JSON_BODY_BYTES = 5 * 1024 * 1024;
 const MULTIPART_OVERHEAD_BYTES = 2 * 1024 * 1024;
 const MAX_MULTIPART_BODY_BYTES =
 	MAX_MEDIA_SIZE_BYTES + MULTIPART_OVERHEAD_BYTES;
+
+const READABLE_MEDIA_MIME_TYPES: Readonly<Record<string, string>> = {
+	".webp": "image/webp",
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif": "image/gif",
+	".svg": "image/svg+xml; charset=utf-8",
+	".avif": "image/avif",
+	".tif": "image/tiff",
+	".tiff": "image/tiff",
+};
 
 export interface SerializedCollectionConfig {
 	name: string;
@@ -28,6 +43,7 @@ export interface StudioApiDependencies {
 	options: ResolvedStudioOptions;
 	storage: StorageAdapter;
 	mediaAdapter: MediaAdapter;
+	previewRenderer?: StudioPreviewRenderer;
 	onContentChange?: () => Promise<void>;
 }
 
@@ -313,6 +329,144 @@ async function handleMediaUpload(
 	return deps.mediaAdapter.upload(processed, ctx);
 }
 
+async function readSafeImageFile(
+	rootDir: string,
+	relSegments: readonly string[],
+): Promise<Buffer | null> {
+	const resolvedRoot = path.resolve(rootDir);
+	const candidate = path.resolve(resolvedRoot, ...relSegments);
+	if (!candidate.startsWith(`${resolvedRoot}${path.sep}`)) {
+		return null;
+	}
+
+	let realRoot: string;
+	let realCandidate: string;
+	try {
+		[realRoot, realCandidate] = await Promise.all([
+			fs.realpath(resolvedRoot),
+			fs.realpath(candidate),
+		]);
+	} catch {
+		return null;
+	}
+
+	if (!realCandidate.startsWith(`${realRoot}${path.sep}`)) {
+		return null;
+	}
+
+	try {
+		const stat = await fs.stat(realCandidate);
+		if (!stat.isFile()) {
+			return null;
+		}
+		return await fs.readFile(realCandidate);
+	} catch {
+		return null;
+	}
+}
+
+async function handleMediaRead(
+	url: URL,
+	res: ServerResponse,
+	deps: StudioApiDependencies,
+): Promise<void> {
+	const validCollection = requireNonEmptyString(
+		url.searchParams.get("collection"),
+		"collection",
+	);
+	const validId = requireNonEmptyString(url.searchParams.get("id"), "id");
+	const rawFile = requireNonEmptyString(url.searchParams.get("file"), "file");
+
+	if (rawFile.includes("\\") || rawFile.includes("\0")) {
+		throw new StudioError(
+			400,
+			"INVALID_INPUT",
+			`Invalid media file path "${rawFile}".`,
+		);
+	}
+
+	const cleaned = rawFile.replace(/^(?:\.\/)+/, "");
+	if (cleaned.length === 0 || cleaned.startsWith("/")) {
+		throw new StudioError(
+			400,
+			"INVALID_INPUT",
+			`Invalid media file path "${rawFile}".`,
+		);
+	}
+
+	const segments = cleaned.split("/");
+	if (
+		segments.some(
+			(seg) =>
+				seg.length === 0 || seg === "." || seg === ".." || seg.startsWith("."),
+		)
+	) {
+		throw new StudioError(
+			400,
+			"INVALID_INPUT",
+			`Invalid media file path "${rawFile}".`,
+		);
+	}
+
+	const ext = path.posix.extname(cleaned).toLowerCase();
+	const mimeType = READABLE_MEDIA_MIME_TYPES[ext];
+	if (!mimeType) {
+		throw new StudioError(
+			415,
+			"UNSUPPORTED_MEDIA_TYPE",
+			`Unsupported media file extension for "${cleaned}".`,
+		);
+	}
+
+	const ctx = await deps.storage.resolveMediaContext(validCollection, validId);
+
+	let buffer: Buffer | null = null;
+	if (ctx.isBundle) {
+		buffer = await readSafeImageFile(ctx.itemDir, segments);
+	}
+
+	if (!buffer) {
+		const slugSegments = ctx.slug.split("/");
+		if (
+			ctx.slug.length > 0 &&
+			!ctx.slug.includes("\\") &&
+			!ctx.slug.includes("\0") &&
+			slugSegments.every((seg) => seg.length > 0 && seg !== "." && seg !== "..")
+		) {
+			const mediaRoot = path.resolve(ctx.publicDir, "media");
+			const itemMediaDir = path.resolve(
+				mediaRoot,
+				ctx.collection,
+				...slugSegments,
+			);
+			if (itemMediaDir.startsWith(`${mediaRoot}${path.sep}`)) {
+				buffer = await readSafeImageFile(itemMediaDir, segments);
+			}
+		}
+	}
+
+	if (!buffer) {
+		throw new StudioError(
+			404,
+			"NOT_FOUND",
+			`Media file "${cleaned}" not found for "${validCollection}/${validId}".`,
+		);
+	}
+
+	if (res.writableEnded) {
+		return;
+	}
+	res.statusCode = 200;
+	res.setHeader("Cache-Control", "no-store");
+	res.setHeader("Content-Type", mimeType);
+	res.setHeader("Content-Length", String(buffer.byteLength));
+	res.setHeader("X-Content-Type-Options", "nosniff");
+	if (ext === ".svg") {
+		res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+	}
+	res.end(buffer);
+}
+
 async function handleApiRequest(
 	req: IncomingMessage,
 	res: ServerResponse,
@@ -530,6 +684,23 @@ async function handleApiRequest(
 	}
 
 	if (pathname === `${STUDIO_API_PREFIX}/media`) {
+		if (method === "GET") {
+			await handleMediaRead(url, res, deps);
+			return;
+		}
+		if (method === "POST") {
+			const result = await handleMediaUpload(req, url, deps);
+			sendJson(res, 201, result);
+			return;
+		}
+		throw new StudioError(
+			405,
+			"INVALID_INPUT",
+			`Method ${method} not allowed for ${pathname}.`,
+		);
+	}
+
+	if (pathname === `${STUDIO_API_PREFIX}/preview`) {
 		if (method !== "POST") {
 			throw new StudioError(
 				405,
@@ -537,8 +708,48 @@ async function handleApiRequest(
 				`Method ${method} not allowed for ${pathname}.`,
 			);
 		}
-		const result = await handleMediaUpload(req, url, deps);
-		sendJson(res, 201, result);
+		if (!deps.previewRenderer) {
+			throw new StudioError(
+				503,
+				"INTERNAL_ERROR",
+				"Live preview renderer is not available.",
+			);
+		}
+
+		const payload = await readJsonBody(req);
+		if (typeof payload.body !== "string") {
+			throw new StudioError(
+				400,
+				"INVALID_INPUT",
+				'Field "body" must be a string.',
+			);
+		}
+		if (
+			payload.frontmatter !== undefined &&
+			!isPlainObject(payload.frontmatter)
+		) {
+			throw new StudioError(
+				400,
+				"INVALID_INPUT",
+				'Field "frontmatter" must be an object.',
+			);
+		}
+		const collection =
+			typeof payload.collection === "string" ? payload.collection.trim() : "";
+		const id = typeof payload.id === "string" ? payload.id.trim() : "";
+		const isBundle = Boolean(payload.isBundle);
+		const frontmatter = isPlainObject(payload.frontmatter)
+			? payload.frontmatter
+			: {};
+
+		const rendered = await deps.previewRenderer.render({
+			collection,
+			id,
+			isBundle,
+			frontmatter,
+			body: payload.body,
+		});
+		sendJson(res, 200, rendered);
 		return;
 	}
 
