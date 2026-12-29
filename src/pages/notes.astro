@@ -4,6 +4,7 @@ import Markdown from "@components/misc/Markdown.astro";
 import MainGridLayout from "@layouts/MainGridLayout.astro";
 import { getSortedNotes } from "@utils/content-utils";
 import { efDate } from "@utils/post-index";
+import { getNoteUrlBySlug } from "@utils/url-utils";
 
 const notes = await getSortedNotes();
 const renderedNotes = await Promise.all(
@@ -35,12 +36,14 @@ const renderedNotes = await Promise.all(
             </p>
         ) : (
             <ol class="notes-list">
-                {renderedNotes.map(({ entry, Content, number }, index) => (
+                {renderedNotes.map(({ entry, Content, number }, index) => {
+                    const noteUrl = getNoteUrlBySlug(entry.slug);
+                    return (
                     <li class="ef-in-come" style={`--i: ${Math.min(index, 6)}`}>
                         <article class="ef-panel note-card">
                             <header class="note-head">
                                 <div class="note-meta">
-                                    <span class="ef-tag">{number}</span>
+                                    <a class="ef-tag" href={noteUrl}>{number}</a>
                                     <time class="ef-field" datetime={entry.data.published.toISOString()}>
                                         {efDate(entry.data.published)}
                                     </time>
@@ -55,7 +58,9 @@ const renderedNotes = await Promise.all(
                                         </span>
                                     )}
                                 </div>
-                                <h2 class="note-title ef-read">{entry.data.title}</h2>
+                                <h2 class="note-title ef-read">
+                                    <a class="note-title-link" href={noteUrl}>{entry.data.title}</a>
+                                </h2>
                                 {entry.data.description && (
                                     <p class="note-desc ef-read">{entry.data.description}</p>
                                 )}
@@ -67,16 +72,23 @@ const renderedNotes = await Promise.all(
                                 </Markdown>
                             )}
 
-                            {entry.data.tags.length > 0 && (
-                                <ul class="note-tags" aria-label="Tags">
-                                    {entry.data.tags.map((tag) => (
-                                        <li><span class="ef-chip">{tag}</span></li>
-                                    ))}
-                                </ul>
-                            )}
+                            <footer class="note-foot">
+                                {entry.data.tags.length > 0 && (
+                                    <ul class="note-tags" aria-label="Tags">
+                                        {entry.data.tags.map((tag) => (
+                                            <li><span class="ef-chip">{tag}</span></li>
+                                        ))}
+                                    </ul>
+                                )}
+                                <a class="ef-btn small note-more" href={noteUrl}>
+                                    <UiText en="Open note" zh="查看详情" />
+                                    <span aria-hidden="true">→</span>
+                                </a>
+                            </footer>
                         </article>
                     </li>
-                ))}
+                    );
+                })}
             </ol>
         )}
     </section>
@@ -105,6 +117,14 @@ const renderedNotes = await Promise.all(
         align-items: center;
         gap: 0.45rem 0.75rem;
     }
+    .note-meta a.ef-tag {
+        color: var(--ef-tag-fg);
+    }
+    .note-meta a.ef-tag:hover,
+    .note-meta a.ef-tag:focus-visible {
+        --fill: var(--ef-signal);
+        color: var(--ef-on-signal);
+    }
     .note-updated {
         padding-left: 0.75rem;
         border-left: 1px solid var(--ef-rule);
@@ -116,6 +136,16 @@ const renderedNotes = await Promise.all(
         font-weight: 700;
         line-height: 1.35;
         overflow-wrap: anywhere;
+    }
+    .note-title-link {
+        color: inherit;
+    }
+    .note-title-link:hover,
+    .note-title-link:focus-visible {
+        text-decoration: underline;
+        text-decoration-color: var(--ef-trace);
+        text-decoration-thickness: 2px;
+        text-underline-offset: 0.2em;
     }
     .note-desc {
         margin: 0;
@@ -135,12 +165,24 @@ const renderedNotes = await Promise.all(
     .note-card :global(.note-body > :last-child) {
         margin-bottom: 0;
     }
+    .note-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem 1rem;
+        padding-top: 0.85rem;
+        border-top: 1px solid var(--ef-rule);
+    }
     .note-tags {
         display: flex;
         flex-wrap: wrap;
         gap: 0.45rem;
-        margin: 0.2rem 0 0;
+        margin: 0;
         padding: 0;
         list-style: none;
+    }
+    .note-more {
+        margin-left: auto;
     }
 </style>

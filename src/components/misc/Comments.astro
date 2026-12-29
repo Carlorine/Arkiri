@@ -1,0 +1,374 @@
+---
+import UiText from "@components/common/UiText.astro";
+import I18nKey from "@i18n/i18nKey";
+import { i18n } from "@i18n/translation";
+import { commentsConfig } from "../../config";
+
+interface Props {
+	class?: string;
+}
+
+const { class: className } = Astro.props;
+
+const giscusConfig =
+	commentsConfig.enable && commentsConfig.provider === "giscus"
+		? {
+				repo: commentsConfig.repo.trim(),
+				repoId: commentsConfig.repoId.trim(),
+				category: commentsConfig.category.trim(),
+				categoryId: commentsConfig.categoryId.trim(),
+				mapping: commentsConfig.mapping ?? "pathname",
+				reactionsEnabled: commentsConfig.reactionsEnabled === false ? "0" : "1",
+				inputPosition: commentsConfig.inputPosition ?? "bottom",
+				lang: commentsConfig.lang?.trim() ?? "",
+			}
+		: null;
+
+const walineConfig =
+	commentsConfig.enable && commentsConfig.provider === "waline"
+		? {
+				serverURL: commentsConfig.serverURL.trim(),
+				pageview: Boolean(commentsConfig.pageview),
+				reaction: Boolean(commentsConfig.reaction),
+				lang: commentsConfig.lang?.trim() ?? "",
+			}
+		: null;
+
+const canRenderGiscus = Boolean(
+	giscusConfig?.repo &&
+		giscusConfig.repoId &&
+		giscusConfig.category &&
+		giscusConfig.categoryId,
+);
+const canRenderWaline = Boolean(walineConfig?.serverURL);
+const shouldRenderComments = canRenderGiscus || canRenderWaline;
+---
+
+{shouldRenderComments && (
+	<section
+		class:list={["comments-section", className]}
+		aria-label={i18n(I18nKey.comments)}
+		data-pagefind-ignore
+	>
+		<div class="comments-header">
+			<p class="ef-eyebrow slash comments-head">
+				<UiText k={I18nKey.comments} />
+			</p>
+			{canRenderWaline && walineConfig?.pageview && (
+				<span class="ef-field comments-pageview">
+					<UiText en="Views" zh="阅读" />
+					<span class="waline-pageview-count" data-path={Astro.url.pathname}></span>
+				</span>
+			)}
+		</div>
+
+		{canRenderGiscus && giscusConfig && (
+			<>
+				<div
+					class="comments-mount"
+					data-comments-provider="giscus"
+					data-giscus-mount
+					data-repo={giscusConfig.repo}
+					data-repo-id={giscusConfig.repoId}
+					data-category={giscusConfig.category}
+					data-category-id={giscusConfig.categoryId}
+					data-mapping={giscusConfig.mapping}
+					data-reactions-enabled={giscusConfig.reactionsEnabled}
+					data-input-position={giscusConfig.inputPosition}
+					data-lang={giscusConfig.lang}
+				></div>
+				<script is:inline data-swup-reload-script>
+					(() => {
+						const resolveGiscusTheme = () =>
+							document.documentElement.classList.contains("dark")
+								? "dark_dimmed"
+								: "light";
+
+						const resolveGiscusLang = (config) => {
+							if (config?.lang) return config.lang;
+							return document.documentElement.dataset.uiLang === "zh"
+								? "zh-CN"
+								: "en";
+						};
+
+						const readGiscusConfig = (container) => ({
+							repo: container.dataset.repo || "",
+							repoId: container.dataset.repoId || "",
+							category: container.dataset.category || "",
+							categoryId: container.dataset.categoryId || "",
+							mapping: container.dataset.mapping || "pathname",
+							reactionsEnabled: container.dataset.reactionsEnabled || "1",
+							inputPosition: container.dataset.inputPosition || "bottom",
+							lang: container.dataset.lang || "",
+						});
+
+						const sendGiscusConfig = (setConfig) => {
+							const iframe = document.querySelector("iframe.giscus-frame");
+							if (!iframe || !iframe.contentWindow) return;
+							iframe.contentWindow.postMessage(
+								{ giscus: { setConfig } },
+								"https://giscus.app",
+							);
+						};
+
+						const state = window.__arkiriGiscusState ?? {
+							bound: false,
+							config: null,
+						};
+						window.__arkiriGiscusState = state;
+
+						const mountGiscus = () => {
+							const container = document.querySelector("[data-giscus-mount]");
+							if (!container || container._arkiriMounted) return;
+							const cfg = readGiscusConfig(container);
+							state.config = cfg;
+							if (!cfg.repo || !cfg.repoId || !cfg.category || !cfg.categoryId) {
+								return;
+							}
+							container._arkiriMounted = true;
+							container.replaceChildren();
+
+							const script = document.createElement("script");
+							script.src = "https://giscus.app/client.js";
+							script.setAttribute("data-repo", cfg.repo);
+							script.setAttribute("data-repo-id", cfg.repoId);
+							script.setAttribute("data-category", cfg.category);
+							script.setAttribute("data-category-id", cfg.categoryId);
+							script.setAttribute("data-mapping", cfg.mapping);
+							script.setAttribute("data-strict", "0");
+							script.setAttribute("data-reactions-enabled", cfg.reactionsEnabled);
+							script.setAttribute("data-emit-metadata", "0");
+							script.setAttribute("data-input-position", cfg.inputPosition);
+							script.setAttribute("data-theme", resolveGiscusTheme());
+							script.setAttribute("data-lang", resolveGiscusLang(cfg));
+							script.setAttribute("data-loading", "lazy");
+							script.crossOrigin = "anonymous";
+							script.async = true;
+							container.appendChild(script);
+						};
+
+						if (!state.bound) {
+							state.bound = true;
+							const observer = new MutationObserver((mutations) => {
+								const nextConfig = {};
+								for (const mutation of mutations) {
+									if (mutation.attributeName === "class") {
+										nextConfig.theme = resolveGiscusTheme();
+									}
+									if (
+										mutation.attributeName === "data-ui-lang" &&
+										state.config &&
+										!state.config.lang
+									) {
+										nextConfig.lang = resolveGiscusLang(state.config);
+									}
+								}
+								if (Object.keys(nextConfig).length > 0) {
+									sendGiscusConfig(nextConfig);
+								}
+							});
+							observer.observe(document.documentElement, {
+								attributes: true,
+								attributeFilter: ["class", "data-ui-lang"],
+							});
+							document.addEventListener("swup:page:view", mountGiscus);
+						}
+
+						mountGiscus();
+					})();
+				</script>
+			</>
+		)}
+
+		{canRenderWaline && walineConfig && (
+			<>
+				<div
+					class="comments-mount waline-mount"
+					data-comments-provider="waline"
+					data-waline-mount
+					data-server-url={walineConfig.serverURL}
+					data-pageview={walineConfig.pageview ? "true" : "false"}
+					data-reaction={walineConfig.reaction ? "true" : "false"}
+					data-lang={walineConfig.lang}
+				></div>
+				<script is:inline data-swup-reload-script>
+					(() => {
+						const WALINE_CSS_URL = "https://unpkg.com/@waline/client@v3/dist/waline.css";
+						const WALINE_JS_URL = "https://unpkg.com/@waline/client@v3/dist/waline.js";
+
+						const resolveWalineLang = (config) => {
+							if (config?.lang) return config.lang;
+							return document.documentElement.dataset.uiLang === "zh"
+								? "zh-CN"
+								: "en";
+						};
+
+						const readWalineConfig = (container) => ({
+							serverURL: container.dataset.serverUrl || "",
+							pageview: container.dataset.pageview === "true",
+							reaction: container.dataset.reaction === "true",
+							lang: container.dataset.lang || "",
+						});
+
+						const ensureWalineCss = () => {
+							if (document.querySelector("link[data-waline-css]")) return;
+							const link = document.createElement("link");
+							link.rel = "stylesheet";
+							link.href = WALINE_CSS_URL;
+							link.setAttribute("data-waline-css", "");
+							document.head.appendChild(link);
+						};
+
+						const state = window.__arkiriWalineState ?? {
+							bound: false,
+							config: null,
+							instance: null,
+							container: null,
+							modulePromise: null,
+						};
+						window.__arkiriWalineState = state;
+
+						const mountWaline = () => {
+							const container = document.querySelector("[data-waline-mount]");
+							if (!container) {
+								if (state.instance && typeof state.instance.destroy === "function") {
+									state.instance.destroy();
+								}
+								state.instance = null;
+								state.container = null;
+								return;
+							}
+							const cfg = readWalineConfig(container);
+							state.config = cfg;
+							if (!cfg.serverURL) return;
+							if (state.container === container && state.instance) return;
+							if (state.instance && typeof state.instance.destroy === "function") {
+								state.instance.destroy();
+							}
+							state.instance = null;
+							state.container = container;
+
+							const pageviewEl = document.querySelector(".waline-pageview-count");
+							if (pageviewEl) {
+								pageviewEl.setAttribute("data-path", window.location.pathname);
+							}
+
+							ensureWalineCss();
+							if (!state.modulePromise) {
+								state.modulePromise = import(WALINE_JS_URL);
+							}
+							state.modulePromise
+								.then((mod) => {
+									if (!container.isConnected || state.container !== container) return;
+									if (typeof mod.init !== "function") return;
+									const activeCfg = state.config || cfg;
+									state.instance = mod.init({
+										el: container,
+										serverURL: activeCfg.serverURL,
+										path: window.location.pathname,
+										dark: "html.dark",
+										lang: resolveWalineLang(activeCfg),
+										pageview: activeCfg.pageview,
+										reaction: activeCfg.reaction,
+									});
+								})
+								.catch((err) => {
+									console.error("[comments] Failed to load Waline:", err);
+								});
+						};
+
+						if (!state.bound) {
+							state.bound = true;
+							const observer = new MutationObserver(() => {
+								if (
+									!state.config ||
+									state.config.lang ||
+									!state.instance ||
+									typeof state.instance.update !== "function"
+								) {
+									return;
+								}
+								state.instance.update({
+									lang: resolveWalineLang(state.config),
+								});
+							});
+							observer.observe(document.documentElement, {
+								attributes: true,
+								attributeFilter: ["data-ui-lang"],
+							});
+							document.addEventListener("swup:page:view", mountWaline);
+						}
+
+						mountWaline();
+					})();
+				</script>
+			</>
+		)}
+	</section>
+)}
+
+<style>
+	.comments-section {
+		margin-top: 2.5rem;
+		padding-top: 1.25rem;
+		border-top: 1px solid var(--ef-rule);
+	}
+	.comments-header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.5rem 1rem;
+		margin-bottom: 1rem;
+	}
+	.comments-head {
+		margin: 0;
+	}
+	.comments-pageview {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.35rem;
+	}
+	.comments-mount {
+		min-width: 0;
+	}
+	.comments-section :global(.waline-mount) {
+		--waline-font-size: 0.9rem;
+		--waline-white: var(--ef-panel);
+		--waline-light-grey: var(--ef-ink-2);
+		--waline-dark-grey: var(--ef-ink-2);
+		--waline-color: var(--ef-ink);
+		--waline-bg-color: transparent;
+		--waline-bg-color-light: var(--ef-chip);
+		--waline-bg-color-hover: var(--ef-chip);
+		--waline-border-color: var(--ef-rule);
+		--waline-border: 1px solid var(--ef-rule);
+		--waline-theme-color: var(--ef-ink);
+		--waline-active-color: var(--ef-ink);
+		--waline-info-bg-color: var(--ef-chip);
+		--waline-info-color: var(--ef-ink-2);
+		--waline-box-shadow: none;
+		--waline-disable-bg: var(--ef-chip);
+		--waline-disable-color: var(--ef-ink-2);
+	}
+	.comments-section :global(.wl-panel) {
+		margin: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	.comments-section :global(.wl-card) {
+		border-radius: 0;
+		box-shadow: none;
+	}
+	.comments-section :global(.wl-btn.primary) {
+		border-color: var(--ef-ink);
+		background: var(--ef-ink);
+		color: var(--ef-panel);
+		border-radius: 0;
+	}
+	.comments-section :global(.wl-btn.primary:hover) {
+		border-color: var(--ef-signal);
+		background: var(--ef-signal);
+		color: var(--ef-on-signal);
+	}
+</style>

@@ -18,11 +18,13 @@ interface Props {
 	image: string;
 	description: string;
 	draft: boolean;
+	pinned?: boolean;
 	style?: string;
 	/** No.024 — the real, stable number of this post */
 	number: string;
 }
-const { entry, title, url, published, number, style } = Astro.props;
+const { entry, title, url, published, number, pinned, style } = Astro.props;
+const isPinned = pinned ?? Boolean(entry.data.pin);
 
 const { remarkPluginFrontmatter } = await entry.render();
 const words = remarkPluginFrontmatter.words;
@@ -32,7 +34,16 @@ const words = remarkPluginFrontmatter.words;
     <a class="ef-record" href={url} aria-label={title}>
         <span class="ef-tag">{number}</span>
         <time class="ef-field" datetime={published.toISOString()}>{efDate(published)}</time>
-        <span class="name ef-read">{title}</span>
+        <span class="name ef-read">{isPinned && <span class="ef-state is-alert post-pin"><UiText en="PIN" zh="置顶" /></span>}<span>{title}</span></span>
         <span class="ef-field count">{words} <UiText en={uiPair(words === 1 ? I18nKey.wordCount : I18nKey.wordsCount).en} zh={uiPair(words === 1 ? I18nKey.wordCount : I18nKey.wordsCount).zh} /></span>
     </a>
 </li>
+
+<style>
+    .post-pin {
+        margin-right: 0.5rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        vertical-align: 0.12em;
+    }
+</style>
