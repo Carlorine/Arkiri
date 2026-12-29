@@ -19,4 +19,4 @@ jobs:
         # Read the exact Biome version from pnpm-lock.yaml.
         uses: biomejs/setup-biome@4c91541eaada48f67d7dbd7833600ce162b68f51 # v2.7.1
       - name: Run Biome
-        run: biome ci ./src --reporter=github
+        run: biome ci ./src ./packages/studio/src ./tests/studio.browser.mjs --reporter=github

@@ -489,6 +489,27 @@ try {
 				.join("\\n"),
 		);
 
+	// Ensure Pure Source mode before raw-Markdown assertions (persisted
+	// localStorage["arkiri-studio-view-mode"] may otherwise reopen in Live mode).
+	await page.waitForSelector('[data-testid="studio-mode-source"]', { timeout: 5_000 });
+	const isSourceInitial = await page.evaluate(
+		() =>
+			document
+				.querySelector('[data-testid="studio-mode-source"]')
+				?.getAttribute("aria-pressed") === "true",
+	);
+	if (!isSourceInitial) {
+		await page.click('[data-testid="studio-mode-source"]');
+		await page.waitForFunction(
+			() =>
+				document
+					.querySelector('[data-testid="studio-mode-source"]')
+					?.getAttribute("aria-pressed") === "true",
+			undefined,
+			{ timeout: 5_000 },
+		);
+	}
+
 	await page.click('[data-testid="studio-editor"] .cm-content');
 	await page.keyboard.type("/note");
 	await page.waitForSelector('[data-testid="studio-slash-menu"]', { timeout: 5_000 });
@@ -506,6 +527,42 @@ try {
 	await page.keyboard.press("Enter");
 	await page.keyboard.press("Enter");
 	assert(true, "Slash command palette (/note) inserted standard > [!NOTE] callout in CodeMirror 6");
+
+	// Verify Live mode visually replaces the inactive callout header, then switch
+	// back to Source mode for subsequent raw-Markdown assertions.
+	await page.click('[data-testid="studio-mode-live"]');
+	await page.waitForFunction(
+		() => {
+			const liveBtn = document.querySelector('[data-testid="studio-mode-live"]');
+			const content = document.querySelector('[data-testid="studio-editor"] .cm-content');
+			const calloutHeader = content?.querySelector(
+				'[data-lp-widget="callout-header"][data-callout-kind="note"]',
+			);
+			return (
+				liveBtn?.getAttribute("aria-pressed") === "true" &&
+				Boolean(calloutHeader) &&
+				!content.textContent.includes("> [!NOTE]")
+			);
+		},
+		undefined,
+		{ timeout: 5_000 },
+	);
+	assert(true, "Live preview mode renders callout header widget and hides raw > [!NOTE] marker");
+
+	await page.click('[data-testid="studio-mode-source"]');
+	await page.waitForFunction(
+		() => {
+			const sourceBtn = document.querySelector('[data-testid="studio-mode-source"]');
+			const content = document.querySelector('[data-testid="studio-editor"] .cm-content');
+			return (
+				sourceBtn?.getAttribute("aria-pressed") === "true" &&
+				Boolean(content?.textContent?.includes("> [!NOTE]"))
+			);
+		},
+		undefined,
+		{ timeout: 5_000 },
+	);
+	assert(true, "Switching back to Source mode reveals raw > [!NOTE] Markdown syntax");
 
 	await page.setInputFiles('[data-testid="studio-image-input"]', [CONFIG.tempPngPath]);
 	await page.waitForFunction(

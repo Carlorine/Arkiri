@@ -185,3 +185,83 @@
 .ef-table th {
   text-transform: none;
 }
+
+/* ---------- legacy token aliases (migrated from variables.styl) ---------- */
+/* The --ef-* variables remain the single source of truth; these aliases keep
+   existing references (Expressive Code, markdown.css, scrollbar.css, etc.)
+   working identically in both light and dark modes. */
+:root {
+  --radius-large: 0;
+  --content-delay: 150ms;
+
+  --primary: var(--ef-ink);
+  --page-bg: var(--ef-paper);
+  --card-bg: var(--ef-panel);
+  --float-panel-bg: var(--ef-panel);
+
+  --btn-content: var(--ef-ink);
+  --btn-regular-bg: var(--ef-chip);
+  --btn-regular-bg-hover: var(--ef-rule);
+  --btn-regular-bg-active: var(--ef-rule);
+  --btn-plain-bg-hover: var(--ef-chip);
+  --btn-plain-bg-active: var(--ef-rule);
+  --btn-card-bg-hover: var(--ef-chip);
+  --btn-card-bg-active: var(--ef-rule);
+  --enter-btn-bg: var(--ef-chip);
+  --enter-btn-bg-hover: var(--ef-rule);
+  --enter-btn-bg-active: var(--ef-rule);
+
+  --deep-text: var(--ef-ink);
+  --title-active: var(--ef-ink-2);
+
+  --line-divider: var(--ef-rule);
+  --line-color: var(--ef-rule);
+  --meta-divider: var(--ef-ink-2);
+
+  --inline-code-bg: var(--ef-chip);
+  --inline-code-color: var(--ef-ink);
+  --selection-bg: var(--ef-signal);
+  --codeblock-selection: var(--ef-mark);
+  --codeblock-bg: rgba(0, 0, 0, 0.05);
+  --codeblock-topbar-bg: rgba(0, 0, 0, 0.04);
+  --codeblock-border: rgba(0, 0, 0, 0.12);
+
+  --license-block-bg: var(--ef-paper);
+
+  --link-underline: var(--ef-ink-2);
+  --link-hover: var(--ef-ink);
+  --link-active: var(--ef-ink);
+
+  --scrollbar-bg: var(--ef-ink-2);
+  --scrollbar-bg-hover: var(--ef-ink);
+  --scrollbar-bg-active: var(--ef-ink);
+  --scrollbar-bg-light: var(--ef-ink-2);
+  --scrollbar-bg-hover-light: var(--ef-ink);
+  --scrollbar-bg-active-light: var(--ef-ink);
+  --scrollbar-bg-dark: var(--ef-ink-2);
+  --scrollbar-bg-hover-dark: var(--ef-ink);
+  --scrollbar-bg-active-dark: var(--ef-ink);
+
+  --color-selection-bar: var(--ef-chip);
+
+  --display-light-icon: 1;
+  --display-dark-icon: 0;
+
+  --admonitions-color-tip: var(--ef-ink);
+  --admonitions-color-note: var(--ef-ink);
+  --admonitions-color-important: var(--ef-ink);
+  --admonitions-color-warning: var(--ef-ink);
+  --admonitions-color-caution: var(--ef-ink);
+
+  --toc-width: calc((100vw - var(--page-width)) / 2 - 1rem);
+  --toc-badge-bg: var(--ef-chip);
+  --toc-btn-hover: var(--ef-chip);
+  --toc-btn-active: var(--ef-rule);
+  --toc-item-active: var(--ef-ink);
+}
+
+:root.dark {
+  --codeblock-bg: rgba(255, 255, 255, 0.06);
+  --codeblock-topbar-bg: rgba(255, 255, 255, 0.04);
+  --codeblock-border: rgba(255, 255, 255, 0.14);
+}
