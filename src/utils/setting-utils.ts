@@ -6,7 +6,7 @@ import type { LIGHT_DARK_MODE } from "@/types/config";
  * Two states only: light and dark. There is no "follow the system" mode —
  * the first visit is always light, even on a dark desktop.
  */
-export function applyThemeToDocument(theme: LIGHT_DARK_MODE) {
+export function applyThemeToDocument(theme: LIGHT_DARK_MODE): void {
 	document.documentElement.classList.toggle("dark", theme === DARK_MODE);
 
 	// Expressive Code reads this attribute, not the class

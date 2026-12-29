@@ -33,21 +33,10 @@ interface Props {
 	imageBasePath?: string;
 }
 
-let {
-	title,
-	banner,
-	description,
-	lang,
-	setOGTypeArticle,
-	ogImage,
-	imageBasePath,
-} = Astro.props;
+let { title, description, lang, setOGTypeArticle, ogImage, imageBasePath } =
+	Astro.props;
 
 const isHomePage = pathsEqual(Astro.url.pathname, url("/"));
-
-// Always use the site-wide banner image; post covers are rendered inside articles
-// and forwarded via `ogImage` for social metadata rather than replacing the banner.
-banner = siteConfig.banner.src;
 
 const enableBanner = siteConfig.banner.enable;
 
@@ -464,7 +453,6 @@ if (window?.swup?.hooks) {
 	document.addEventListener('swup:enable', setup)
 }
 
-let backToTopBtn = document.getElementById('back-to-top-btn');
 let toc = document.getElementById('toc-wrapper');
 let navbar = document.getElementById('navbar-wrapper')
 function scrollFunction() {
