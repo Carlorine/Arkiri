@@ -26,20 +26,44 @@ const isFirstPage = page.currentPage === 1;
 // Real figures for the showcase header: every word count comes from the
 // rendered post itself.
 let totalWords = 0;
-const recent = [];
+let latest:
+	| {
+			no: string;
+			url: string;
+			title: string;
+			date: string;
+			words: number;
+			minutes: number;
+	  }
+	| undefined;
+let latestPublished = Number.NEGATIVE_INFINITY;
+let latestSlug = "";
 for (const post of allPosts) {
 	const { remarkPluginFrontmatter } = await post.render();
-	totalWords += remarkPluginFrontmatter.words ?? 0;
-	recent.push({
-		no: numbers.get(post.slug) ?? "",
-		url: getPostUrlBySlug(post.slug),
-		title: post.data.title,
-		date: efDate(post.data.published),
-		words: remarkPluginFrontmatter.words ?? 0,
-		minutes: remarkPluginFrontmatter.minutes ?? 0,
-	});
+	const words = remarkPluginFrontmatter.words ?? 0;
+	const minutes = remarkPluginFrontmatter.minutes ?? 0;
+	const publishedTime = post.data.published.getTime();
+	totalWords += words;
+	// Pick the newest post by published date so pinned older posts do not
+	// replace "Latest post" in the homepage hero.
+	const isNewer =
+		!latest ||
+		publishedTime > latestPublished ||
+		(publishedTime === latestPublished &&
+			post.slug.localeCompare(latestSlug) < 0);
+	if (isNewer) {
+		latestPublished = publishedTime;
+		latestSlug = post.slug;
+		latest = {
+			no: numbers.get(post.slug) ?? "",
+			url: getPostUrlBySlug(post.slug),
+			title: post.data.title,
+			date: efDate(post.data.published),
+			words,
+			minutes,
+		};
+	}
 }
-const latest = recent[0];
 ---
 
 <MainGridLayout>

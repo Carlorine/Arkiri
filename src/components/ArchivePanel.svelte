@@ -11,6 +11,7 @@ type ArchivePostData = {
 	/* the collection schema allows null here */
 	category?: string | null;
 	published: Date | string;
+	pin?: boolean;
 };
 
 type ArchivePost = {
@@ -28,6 +29,7 @@ export let sortedPosts: ArchivePost[] = [];
 export let numbers: Record<string, string> = {};
 export let heading: string | undefined = undefined;
 
+let pinnedPosts: ArchivePost[] = [];
 let groups: Group[] = [];
 let total = 0;
 
@@ -80,8 +82,11 @@ onMount(() => {
 	const filtered = filterPosts();
 	total = filtered.length;
 
+	pinnedPosts = filtered.filter((post) => Boolean(post.data.pin));
+	const regularPosts = filtered.filter((post) => !post.data.pin);
+
 	const byYear = new Map<number, ArchivePost[]>();
-	for (const post of filtered) {
+	for (const post of regularPosts) {
 		const year = published(post).getFullYear();
 		const list = byYear.get(year);
 		if (list) {
@@ -103,9 +108,27 @@ onMount(() => {
         <p class="ef-field">{total} <span data-l="en">{postWord(total)}</span><span data-l="zh">{postWordZh(total)}</span></p>
     </header>
 
-    {#if groups.length === 0}
+    {#if pinnedPosts.length === 0 && groups.length === 0}
         <p class="ef-empty"><span data-l="en">{i18n(I18nKey.noResults)}</span><span data-l="zh">{zhDict[I18nKey.noResults]}</span></p>
     {:else}
+        {#if pinnedPosts.length > 0}
+            <h2 class="ef-group-head">
+                <span><span data-l="en">Pinned</span><span data-l="zh">置顶</span></span>
+                <span class="ef-field">{pinnedPosts.length} <span data-l="en">{postWord(pinnedPosts.length)}</span><span data-l="zh">{postWordZh(pinnedPosts.length)}</span></span>
+            </h2>
+            <ul class="ef-records">
+                {#each pinnedPosts as post}
+                    <li>
+                        <a class="ef-record" href={getPostUrlBySlug(post.slug)} aria-label={post.data.title}>
+                            <span class="ef-tag">{numbers[post.slug] ?? ""}</span>
+                            <time class="ef-field" datetime={published(post).toISOString()}>{efDate(published(post))}</time>
+                            <span class="name ef-read"><span class="ef-state is-alert arch-pin"><span data-l="en">PIN</span><span data-l="zh">置顶</span></span><span>{post.data.title}</span></span>
+                            <span class="ef-field arch-tags">{formatTag(post.data.tags)}</span>
+                        </a>
+                    </li>
+                {/each}
+            </ul>
+        {/if}
         {#each groups as group}
             <h2 class="ef-group-head">
                 <span>{group.year}</span>
@@ -129,6 +152,12 @@ onMount(() => {
 
 <style>
     /* the tag column is the one field that has to give way on a narrow page */
+    .arch-pin {
+        margin-right: 0.5rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        vertical-align: 0.12em;
+    }
     .arch-tags {
         max-width: 12rem;
         overflow: hidden;

@@ -1,0 +1,132 @@
+---
+import type { CollectionEntry } from "astro:content";
+import UiText from "@components/common/UiText.astro";
+import PostCard from "@components/PostCard.astro";
+import I18nKey from "@i18n/i18nKey";
+import MainGridLayout from "@layouts/MainGridLayout.astro";
+import { getSortedPosts } from "@utils/content-utils";
+import { makePostNumbers } from "@utils/post-index";
+import { uiPair } from "@utils/ui-i18n";
+import { getPostUrlBySlug, url } from "@utils/url-utils";
+
+export async function getStaticPaths() {
+	const allPosts = await getSortedPosts();
+	const numbers = Object.fromEntries(makePostNumbers(allPosts));
+	const tagMap = new Map<string, CollectionEntry<"posts">[]>();
+
+	for (const post of allPosts) {
+		const seen = new Set<string>();
+		for (const rawTag of post.data.tags) {
+			const tag = rawTag.trim();
+			if (!tag || seen.has(tag)) continue;
+			seen.add(tag);
+			const bucket = tagMap.get(tag);
+			if (bucket) {
+				bucket.push(post);
+			} else {
+				tagMap.set(tag, [post]);
+			}
+		}
+	}
+
+	return Array.from(tagMap.entries())
+		.sort(([a], [b]) => a.toLowerCase().localeCompare(b.toLowerCase()))
+		.map(([tag, posts]) => ({
+			params: { tag },
+			props: {
+				tag,
+				title: `#${tag}`,
+				posts,
+				numbers,
+			},
+		}));
+}
+
+interface Props {
+	tag: string;
+	title: string;
+	posts: CollectionEntry<"posts">[];
+	numbers: Record<string, string>;
+}
+
+const { tag, title, posts, numbers } = Astro.props;
+const countPair = uiPair(
+	posts.length === 1 ? I18nKey.postCount : I18nKey.postsCount,
+);
+---
+
+<MainGridLayout title={title} description={`Posts tagged ${tag}`}>
+	<section class="taxonomy-page" aria-labelledby="tag-heading">
+		<nav class="ef-crumb ef-field" aria-label="Breadcrumb">
+			<a href={url("/blog/")}><UiText en="Blog" zh="文章" /></a>
+			<a href={url("/archive/")}><UiText k={I18nKey.archive} /></a>
+			<span aria-current="page">#{tag}</span>
+		</nav>
+
+		<header class="ef-sheet-head taxonomy-head">
+			<div class="taxonomy-title-group">
+				<p class="ef-eyebrow slash taxonomy-eyebrow">
+					<UiText k={I18nKey.tags} />
+				</p>
+				<h1 id="tag-heading" class="ef-read taxonomy-title">#{tag}</h1>
+			</div>
+			<p class="ef-field">
+				{posts.length} <UiText en={countPair.en} zh={countPair.zh} />
+			</p>
+		</header>
+
+		{posts.length === 0 ? (
+			<p class="ef-empty">
+				<UiText k={I18nKey.noResults} />
+			</p>
+		) : (
+			<ol class="ef-records">
+				{posts.map((entry, index) => (
+					<PostCard
+						entry={entry}
+						title={entry.data.title}
+						tags={entry.data.tags}
+						category={entry.data.category}
+						published={entry.data.published}
+						updated={entry.data.updated}
+						url={getPostUrlBySlug(entry.slug)}
+						image={entry.data.image}
+						description={entry.data.description}
+						draft={entry.data.draft}
+						pinned={entry.data.pin}
+						number={numbers[entry.slug] ?? ""}
+						class="ef-in-come"
+						style={`--i:${Math.min(index, 6)};`}
+					/>
+				))}
+			</ol>
+		)}
+
+		<div class="ef-actions taxonomy-actions">
+			<a class="ef-btn small" href={url("/archive/")}>
+				<span aria-hidden="true">←</span>
+				<UiText en="Back to Archive" zh="返回归档" />
+			</a>
+			<a class="ef-btn small" href={url("/blog/")}>
+				<UiText en="All Posts" zh="全部文章" />
+			</a>
+		</div>
+	</section>
+</MainGridLayout>
+
+<style>
+	.taxonomy-title-group {
+		display: grid;
+		gap: 0.45rem;
+		min-width: 0;
+	}
+	.taxonomy-eyebrow {
+		margin: 0;
+	}
+	.taxonomy-title {
+		overflow-wrap: anywhere;
+	}
+	.taxonomy-actions {
+		margin-top: 1.75rem;
+	}
+</style>

@@ -1,5 +1,8 @@
 ---
+import { Image } from "astro:assets";
 import path from "node:path";
+import type { ImageMetadata } from "astro";
+import { url } from "../../utils/url-utils";
 
 interface Props {
 	id?: string;
@@ -9,9 +12,6 @@ interface Props {
 	position?: string;
 	basePath?: string;
 }
-
-import { Image } from "astro:assets";
-import { url } from "../../utils/url-utils";
 
 const { id, src, alt, position = "center", basePath = "/" } = Astro.props;
 const className = Astro.props.class;
@@ -24,10 +24,8 @@ const isLocal = !(
 );
 const isPublic = src.startsWith("/");
 
-// TODO temporary workaround for images dynamic import
-// https://github.com/withastro/astro/issues/3373
-// biome-ignore lint/suspicious/noImplicitAnyLet: <check later>
-let img;
+// Resolve local images via Vite glob so Astro optimizes them at build time.
+let img: ImageMetadata | undefined;
 if (isLocal) {
 	const files = import.meta.glob<ImageMetadata>("../../**", {
 		import: "default",
