@@ -259,10 +259,8 @@ const HOST_PREVIEW_STYLESHEETS = [
 	"src/styles/fonts-harmonyos.css",
 	"src/styles/endfield.css",
 	"src/styles/endfield-project.css",
-	"src/styles/variables.styl",
 	"src/styles/main.css",
 	"src/styles/markdown.css",
-	"src/styles/markdown-extend.styl",
 	"src/styles/expressive-code.css",
 ] as const;
 
