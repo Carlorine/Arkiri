@@ -9,12 +9,12 @@
 ## 示范与教程文章翻新
 
 - [x] 更新示范文章：以 `content-format-guide` 为当前功能手册，基础／扩展／代码文章提供补充样例。
-- [ ] 更新教程文章：按当前 Arkiri 的安装、配置、写作和发布流程重写，替换上游模板遗留说明与占位内容。
+- [x] 更新教程文章：按当前 Arkiri 的安装、配置、写作和发布流程重写（见 [`guide`](src/content/posts/guide/index.md)），替换上游模板遗留说明与占位内容。
 - [x] 建立内容覆盖清单；支持范围与限制见下表。
 
 ### 内容类型覆盖清单
 
-下表表示已核对支持范围，不代表每种浏览器、第三方服务或任意 HTML 均经过验证。当前手册：[`content-format-guide`](src/content/posts/content-format-guide/index.md)；补充：[`markdown-basics`](src/content/posts/markdown-basics.md)、[`expressive-code`](src/content/posts/expressive-code.md)。
+下表表示已核对支持范围，不代表每种浏览器、第三方服务或任意 HTML 均经过验证。当前教程：[`guide`](src/content/posts/guide/index.md)；手册：[`content-format-guide`](src/content/posts/content-format-guide/index.md)；补充：[`markdown-basics`](src/content/posts/markdown-basics.md)、[`expressive-code`](src/content/posts/expressive-code.md)。
 
 | 核对 | 类型 | 示范位置（手册章节） | 当前支持与限制 |
 | :---: | :--- | :--- | :--- |
@@ -33,6 +33,12 @@
 - `pnpm check` 与 `pnpm build`：通过；已有 5 条未使用声明提示。
 - `tests/markdown-compatibility.browser.mjs`：390／768／1290 px，浅色／深色；页面宽度、表格局部滚动、行号、目录目标、重复标题、折叠代码复制、图片链接、图片缩放与 Escape 关闭、脚注回链、Swup 缓存返回后的目录／复制／缩放。
 - 本轮修复：启用已安装但未注册的行号插件；构建时为表格生成键盘可聚焦的滚动区；正文长链接允许断行；目录遵守全站 `toc.enable` 开关。
-- 第三方播放器和所有媒体编码未作兼容性保证；完整安装／配置／发布教程翻新仍保留为待办。
+- 第三方播放器和所有媒体编码未作兼容性保证；截至 2026-10-30 时完整安装／配置／发布教程翻新仍保留为待办。
+
+### 文档更新说明（2026-12-29）
+
+- 已完成教程文章 [`src/content/posts/guide/index.md`](src/content/posts/guide/index.md) 的重写，覆盖环境与命令、`src/config.ts` / `astro.config.mjs` 核心配置、四类内容集合与 frontmatter（含 `pin` 置顶与 `notes` 详情页）、`@arkiri/studio`（`/_studio`、Source/Live 双视图、交互式表格、`/` 斜杠命令、`sharp` 转 WebP、实时预览）与 `pnpm new-post` 两种写作流程、排版与扩展语法边界及发布前检查。
+- 已同步更新 [`README.md`](README.md) 与 [`src/content/projects/arkiri-studio.md`](src/content/projects/arkiri-studio.md)（状态更新为 `active`）。
+- 验证边界：本次文档提交未在当前工作树运行 `pnpm check`、`pnpm build`、`biome` 或浏览器回归测试；相关功能改动（静态标签/分类路由、`notes` 详情页、`pin` 置顶、`404`、SEO 与可选评论）待主分支合并后统一构建与验收。
 
 验收要求：以实际支持清单为准做到全覆盖；暂不支持的内容明确说明，避免示范文章展示正常、实际写作却无法复现。
