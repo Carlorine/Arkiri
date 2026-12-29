@@ -1,4 +1,5 @@
 import type {
+	CommentsConfig,
 	ExpressiveCodeConfig,
 	LicenseConfig,
 	NavBarConfig,
@@ -20,6 +21,7 @@ export const siteConfig: SiteConfig = {
 			url: "", // (Optional) URL link to the original artwork or artist's page
 		},
 	},
+	ogImage: "", // Default Open Graph / Twitter image (relative to /src, /public if starting with '/', or http(s):// URL)
 	toc: {
 		enable: true, // Display the table of contents on the right side of the post
 		depth: 2, // Maximum heading depth to show in the table, from 1 to 3
@@ -61,6 +63,29 @@ export const licenseConfig: LicenseConfig = {
 	enable: true,
 	name: "CC BY-NC-SA 4.0",
 	url: "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+};
+
+export const commentsConfig: CommentsConfig = {
+	enable: false,
+	// To enable Giscus, replace `enable: false` with:
+	// enable: true,
+	// provider: "giscus",
+	// repo: "owner/repo",
+	// repoId: "R_...",
+	// category: "Announcements",
+	// categoryId: "DIC_...",
+	// mapping: "pathname",
+	// reactionsEnabled: true,
+	// inputPosition: "bottom",
+	// lang: "zh-CN",
+	//
+	// To enable Waline, replace `enable: false` with:
+	// enable: true,
+	// provider: "waline",
+	// serverURL: "https://your-waline-server.example.com",
+	// pageview: true,
+	// reaction: true,
+	// lang: "zh-CN",
 };
 
 export const expressiveCodeConfig: ExpressiveCodeConfig = {

@@ -84,6 +84,14 @@ const POSTS_FIELDS = [
 		description: "Draft status, hidden in production builds",
 	},
 	{
+		name: "pin",
+		label: "Pinned",
+		type: "boolean",
+		default: false,
+		zodDefault: false,
+		description: "Pin post to top",
+	},
+	{
 		name: "description",
 		label: "Description",
 		type: "string",
@@ -307,7 +315,7 @@ const COLLECTION_DEFINITIONS = {
 		label: "Notes",
 		dir: "src/content/notes",
 		defaultCreateStyle: "file",
-		previewUrl: () => "/notes/",
+		previewUrl: (slug: string) => `/notes/${slug}/`,
 		fields: NOTES_FIELDS,
 	},
 	projects: {
@@ -511,11 +519,59 @@ function buildObjectSchema<const TFields extends readonly InternalFieldDef[]>(
 	>;
 }
 
+export type CollectionSchemas = {
+	posts: AstroZod.ZodObject<{
+		title: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		published: AstroZod.ZodType<Date, AstroZod.ZodTypeDef, unknown>;
+		updated: AstroZod.ZodType<Date | undefined, AstroZod.ZodTypeDef, unknown>;
+		draft: AstroZod.ZodType<boolean, AstroZod.ZodTypeDef, unknown>;
+		pin: AstroZod.ZodType<boolean, AstroZod.ZodTypeDef, unknown>;
+		description: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		image: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		category: AstroZod.ZodType<string | null, AstroZod.ZodTypeDef, unknown>;
+		tags: AstroZod.ZodType<string[], AstroZod.ZodTypeDef, unknown>;
+		lang: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		prevTitle: AstroZod.ZodDefault<AstroZod.ZodString>;
+		prevSlug: AstroZod.ZodDefault<AstroZod.ZodString>;
+		nextTitle: AstroZod.ZodDefault<AstroZod.ZodString>;
+		nextSlug: AstroZod.ZodDefault<AstroZod.ZodString>;
+	}>;
+	notes: AstroZod.ZodObject<{
+		title: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		published: AstroZod.ZodType<Date, AstroZod.ZodTypeDef, unknown>;
+		updated: AstroZod.ZodType<Date | undefined, AstroZod.ZodTypeDef, unknown>;
+		draft: AstroZod.ZodType<boolean, AstroZod.ZodTypeDef, unknown>;
+		description: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		tags: AstroZod.ZodType<string[], AstroZod.ZodTypeDef, unknown>;
+	}>;
+	projects: AstroZod.ZodObject<{
+		title: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		published: AstroZod.ZodType<Date, AstroZod.ZodTypeDef, unknown>;
+		draft: AstroZod.ZodType<boolean, AstroZod.ZodTypeDef, unknown>;
+		description: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		image: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		repo: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		demo: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		status: AstroZod.ZodType<ProjectStatus, AstroZod.ZodTypeDef, unknown>;
+		featured: AstroZod.ZodType<boolean, AstroZod.ZodTypeDef, unknown>;
+		tags: AstroZod.ZodType<string[], AstroZod.ZodTypeDef, unknown>;
+	}>;
+	links: AstroZod.ZodObject<{
+		title: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		url: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		published: AstroZod.ZodType<Date, AstroZod.ZodTypeDef, unknown>;
+		draft: AstroZod.ZodType<boolean, AstroZod.ZodTypeDef, unknown>;
+		description: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		avatar: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+		group: AstroZod.ZodType<string, AstroZod.ZodTypeDef, unknown>;
+	}>;
+};
+
 /**
  * Build Astro Content Collection Zod schemas directly from the single-source-of-truth
  * field definitions in `src/content/schema.ts`.
  */
-export function createCollectionSchemas(z: typeof AstroZod) {
+export function createCollectionSchemas(z: typeof AstroZod): CollectionSchemas {
 	const posts = buildObjectSchema(z, POSTS_FIELDS).extend({
 		/* For internal navigation use */
 		prevTitle: z.string().default(""),
