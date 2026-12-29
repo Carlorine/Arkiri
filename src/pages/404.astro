@@ -1,0 +1,64 @@
+---
+import UiText from "@components/common/UiText.astro";
+import MainGridLayout from "@layouts/MainGridLayout.astro";
+import { url } from "@utils/url-utils";
+---
+
+<MainGridLayout
+    title="404"
+    description="Page not found."
+    showProfile={false}
+    showWidgets={false}
+>
+    <section class="not-found" aria-labelledby="not-found-heading" data-pagefind-ignore>
+        <header class="ef-sheet-head">
+            <h1 id="not-found-heading" class="ef-read">
+                <UiText en="Page not found" zh="页面未找到" />
+            </h1>
+            <p class="ef-field">HTTP 404</p>
+        </header>
+
+        <div class="not-found-body">
+            <p class="ef-read not-found-copy">
+                <UiText
+                    en="The address you requested does not match any page on this site. It may have been moved, renamed, or removed."
+                    zh="你访问的地址没有对应页面，它可能已被移动、重命名或删除。"
+                />
+            </p>
+
+            <div class="ef-actions not-found-actions">
+                <a class="ef-btn go" href={url("/")}>
+                    <UiText en="Home" zh="返回首页" />
+                </a>
+                <a class="ef-btn" href={url("/blog/")}>
+                    <UiText en="Blog" zh="浏览文章" />
+                </a>
+                <a class="ef-btn" href={url("/search/")}>
+                    <UiText en="Search" zh="站内搜索" />
+                </a>
+            </div>
+        </div>
+    </section>
+</MainGridLayout>
+
+<style>
+    .not-found-body {
+        display: grid;
+        gap: 1.5rem;
+        padding-top: 1.75rem;
+    }
+    .not-found-copy {
+        max-width: var(--ef-measure);
+        margin: 0;
+        font-size: var(--ef-t-body);
+        line-height: 1.85;
+        color: var(--ef-ink-2);
+    }
+    .not-found-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.65rem;
+        padding-top: 1.25rem;
+        border-top: 1px solid var(--ef-rule);
+    }
+</style>

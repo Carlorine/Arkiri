@@ -26,6 +26,7 @@ export type SiteConfig = {
 			url?: string;
 		};
 	};
+	ogImage?: string;
 	toc: {
 		enable: boolean;
 		depth: 1 | 2 | 3;
@@ -72,6 +73,31 @@ export type LicenseConfig = {
 	name: string;
 	url: string;
 };
+
+export type CommentsConfig =
+	| {
+			enable: false;
+	  }
+	| {
+			enable: true;
+			provider: "giscus";
+			repo: string;
+			repoId: string;
+			category: string;
+			categoryId: string;
+			mapping?: "pathname" | "url" | "title" | "og:title";
+			reactionsEnabled?: boolean;
+			inputPosition?: "top" | "bottom";
+			lang?: string;
+	  }
+	| {
+			enable: true;
+			provider: "waline";
+			serverURL: string;
+			pageview?: boolean;
+			reaction?: boolean;
+			lang?: string;
+	  };
 
 export type LIGHT_DARK_MODE = typeof LIGHT_MODE | typeof DARK_MODE;
 

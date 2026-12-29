@@ -1,4 +1,7 @@
 ---
+import { getImage } from "astro:assets";
+import path from "node:path";
+import type { ImageMetadata } from "astro";
 import { profileConfig, siteConfig } from "@/config";
 import {
 	BANNER_HEIGHT,
@@ -26,23 +29,24 @@ interface Props {
 	description?: string;
 	lang?: string;
 	setOGTypeArticle?: boolean;
+	ogImage?: string;
+	imageBasePath?: string;
 }
 
-let { title, banner, description, lang, setOGTypeArticle } = Astro.props;
+let {
+	title,
+	banner,
+	description,
+	lang,
+	setOGTypeArticle,
+	ogImage,
+	imageBasePath,
+} = Astro.props;
 
-// apply a class to the body element to decide the height of the banner, only used for initial page load
-// Swup can update the body for each page visit, but it's after the page transition, causing a delay for banner height change
-// so use Swup hooks instead to change the height immediately when a link is clicked
 const isHomePage = pathsEqual(Astro.url.pathname, url("/"));
 
-// defines global css variables
-// why doing this in Layout instead of GlobalStyles: https://github.com/withastro/astro/issues/6728#issuecomment-1502203757
-// (there is no theme hue any more: the kit has exactly one accent colour)
-if (!banner || typeof banner !== "string" || banner.trim() === "") {
-	banner = siteConfig.banner.src;
-}
-
-// TODO don't use post cover as banner for now
+// Always use the site-wide banner image; post covers are rendered inside articles
+// and forwarded via `ogImage` for social metadata rather than replacing the banner.
 banner = siteConfig.banner.src;
 
 const enableBanner = siteConfig.banner.enable;
@@ -57,11 +61,52 @@ if (title) {
 const favicons: Favicon[] =
 	siteConfig.favicon.length > 0 ? siteConfig.favicon : defaultFavicons;
 
-// const siteLang = siteConfig.lang.replace('_', '-')
 if (!lang) {
 	lang = `${siteConfig.lang}`;
 }
 const siteLang = lang.replace("_", "-");
+
+const siteBase = Astro.site ?? new URL(Astro.url.origin);
+const canonicalUrl = new URL(Astro.url.pathname, siteBase).href;
+
+const rawOgImage = (ogImage || siteConfig.ogImage || "").trim();
+let resolvedOgImage = "";
+if (rawOgImage && !rawOgImage.startsWith("data:")) {
+	if (/^https?:\/\//i.test(rawOgImage)) {
+		resolvedOgImage = rawOgImage;
+	} else if (rawOgImage.startsWith("//")) {
+		resolvedOgImage = `https:${rawOgImage}`;
+	} else if (rawOgImage.startsWith("/")) {
+		resolvedOgImage = new URL(url(rawOgImage), siteBase).href;
+	} else {
+		const localImageFiles = import.meta.glob<ImageMetadata>(
+			"../**/*.{png,jpg,jpeg,webp,avif,gif,svg,PNG,JPG,JPEG,WEBP,AVIF,GIF,SVG}",
+			{ import: "default" },
+		);
+		const baseDir = (imageBasePath || "/").replace(/\\/g, "/");
+		const normalizedSrc = rawOgImage.replace(/\\/g, "/");
+		const normalizedPath = path.posix.normalize(
+			path.posix.join("..", baseDir, normalizedSrc),
+		);
+		const file =
+			normalizedPath.startsWith("../") && !normalizedPath.startsWith("../../")
+				? localImageFiles[normalizedPath]
+				: undefined;
+		if (file) {
+			const metadata = await file();
+			try {
+				const optimized = await getImage({ src: metadata });
+				resolvedOgImage = new URL(optimized.src, siteBase).href;
+			} catch {
+				resolvedOgImage = new URL(metadata.src, siteBase).href;
+			}
+		} else {
+			console.warn(
+				`[SEO] OG image file not found: ${normalizedPath.replace("../", "src/")}`,
+			);
+		}
+	}
+}
 
 const bannerOffsetByPosition = {
 	top: `${BANNER_HEIGHT_EXTEND}vh`,
@@ -92,11 +137,13 @@ const bannerOffset =
 		<meta charset="UTF-8" />
 		<meta name="description" content={description || pageTitle}>
 		<meta name="author" content={profileConfig.name}>
+		<link rel="canonical" href={canonicalUrl} />
 
 		<meta property="og:site_name" content={siteConfig.title}>
-		<meta property="og:url" content={Astro.url}>
+		<meta property="og:url" content={canonicalUrl}>
 		<meta property="og:title" content={pageTitle}>
 		<meta property="og:description" content={description || pageTitle}>
+		{resolvedOgImage && <meta property="og:image" content={resolvedOgImage} />}
 		{setOGTypeArticle ? (
         <meta property="og:type" content="article" />
         ) : (
@@ -104,9 +151,10 @@ const bannerOffset =
         )}
 
 		<meta name="twitter:card" content="summary_large_image">
-		<meta property="twitter:url" content={Astro.url}>
+		<meta property="twitter:url" content={canonicalUrl}>
 		<meta name="twitter:title" content={pageTitle}>
 		<meta name="twitter:description" content={description || pageTitle}>
+		{resolvedOgImage && <meta name="twitter:image" content={resolvedOgImage} />}
 
 		<meta id="theme-color-meta" name="theme-color" content="#f4f4f2" />
 		<meta name="viewport" content="width=device-width" />
@@ -165,12 +213,12 @@ const bannerOffset =
 		</script>
 		<style define:vars={{
 			'page-width': `${PAGE_WIDTH}rem`,
-		}}></style>  <!-- defines global css variables. This will be applied to <html> <body> and some other elements idk why -->
+		}}></style>
 
 
 		<slot name="head"></slot>
 
-		<link rel="alternate" type="application/rss+xml" title={profileConfig.name} href={`${Astro.site}rss.xml`}/>
+		<link rel="alternate" type="application/rss+xml" title={profileConfig.name} href={new URL(url("/rss.xml"), siteBase).href}/>
 
 	</head>
 	<body class="min-h-screen transition" class:list={["ef", "ef-contours", {"lg:is-home": isHomePage, "enable-banner": enableBanner}]}
@@ -222,12 +270,7 @@ const bannerOffset =
 
 <script>
 import 'overlayscrollbars/overlayscrollbars.css';
-import {
-	OverlayScrollbars,
-	// ScrollbarsHidingPlugin,
-	// SizeObserverPlugin,
-	// ClickScrollPlugin
-} from 'overlayscrollbars';
+import { OverlayScrollbars } from 'overlayscrollbars';
 import {getStoredTheme, setTheme} from "../utils/setting-utils";
 import {pathsEqual, url} from "../utils/url-utils";
 import {
@@ -237,50 +280,6 @@ import {
 	MAIN_PANEL_OVERLAPS_BANNER_HEIGHT
 } from "../constants/constants";
 import { siteConfig } from '../config';
-
-/* Preload fonts */
-// (async function() {
-// 	try {
-// 		await Promise.all([
-// 			document.fonts.load("400 1em Roboto"),
-// 			document.fonts.load("700 1em Roboto"),
-// 		]);
-// 		document.body.classList.remove("hidden");
-// 	} catch (error) {
-// 		console.log("Failed to load fonts:", error);
-// 	}
-// })();
-
-/* TODO This is a temporary solution for style flicker issue when the transition is activated */
-/* issue link: https://github.com/withastro/astro/issues/8711, the solution get from here too */
-/* update: fixed in Astro 3.2.4 */
-/*
-function disableAnimation() {
-	const css = document.createElement('style')
-	css.appendChild(
-		document.createTextNode(
-			`*{
-              -webkit-transition:none!important;
-              -moz-transition:none!important;
-              -o-transition:none!important;
-              -ms-transition:none!important;
-              transition:none!important
-              }`
-		)
-	)
-	document.head.appendChild(css)
-
-	return () => {
-		// Force restyle
-		;(() => window.getComputedStyle(document.body))()
-
-		// Wait for next tick before removing
-		setTimeout(() => {
-			document.head.removeChild(css)
-		}, 1)
-	}
-}
-*/
 
 const bannerEnabled = !!document.getElementById('banner-wrapper')
 
@@ -379,7 +378,6 @@ function showBanner() {
 }
 
 function init() {
-	// disableAnimation()()		// TODO
 	loadTheme();
 	initCustomScrollbar();
 	showBanner();
@@ -398,18 +396,6 @@ const setup = () => {
             Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
     }
 
-	// TODO: temp solution to change the height of the banner
-/*
-	window.swup.hooks.on('animation:out:start', () => {
-		const path = window.location.pathname
-		const body = document.querySelector('body')
-		if (path[path.length - 1] === '/' && !body.classList.contains('is-home')) {
-			body.classList.add('is-home')
-		} else if (path[path.length - 1] !== '/' && body.classList.contains('is-home')) {
-			body.classList.remove('is-home')
-		}
-	})
-*/
 	window.swup.hooks.on('link:click', () => {
 		// Remove the delay for the first time page load
 		document.documentElement.style.setProperty('--content-delay', '0ms')
