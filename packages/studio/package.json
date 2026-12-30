@@ -20,7 +20,7 @@
 		"@codemirror/language": "^6.11.0",
 		"@codemirror/language-data": "^6.5.1",
 		"@codemirror/state": "^6.5.2",
-		"@codemirror/view": "^6.36.5",
+		"@codemirror/view": "^6.44.5",
 		"@lezer/highlight": "^1.2.1",
 		"sharp": "^0.35.6",
 		"yaml": "^2.9.1"
